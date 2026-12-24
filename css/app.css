@@ -216,3 +216,6 @@ body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador
 /* Casillas de parte: el texto se acomoda en varias líneas; la marca de repetición va dentro del compás */
 .pn{resize:none;overflow:hidden;line-height:1.25;display:block;white-space:pre-wrap;word-break:break-word}
 .pb .xr{transform:none;right:12px;top:2px;background:none;font-size:12px}
+
+/* Ayuda auditiva */
+.hplay{margin-right:6px;vertical-align:middle}

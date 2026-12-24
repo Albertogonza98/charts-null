@@ -8,6 +8,8 @@ Charts musicales de la banda, editados entre todos desde el celular. Cada canci�
 
 **Ayuda visual para componer:** en las partes de guitarra, bajo y teclados aparece un diapasón (con afinaciones como Drop D, medio tono abajo, 7 cuerdas, bajo de 4, 5 y 6 cuerdas) o un teclado de dos octavas. Muestra las notas del acorde del compás activo, con su raíz e intervalos, y la escala del tono. Tocando trastes o teclas armas un acorde y lo anotas en el compás, por ejemplo `Cmaj7 (x32000)`.
 
+**Ayuda auditiva:** con la casilla Sonido activa, cada traste o tecla que tocas suena, al elegir un acorde de la lista se oye (rasgueado en guitarra, arpegiado en bajo, junto en piano) y el botón ▶ Oír repite el acorde o tu selección. El sonido se genera en el navegador, sin archivos de audio.
+
 **Siguientes etapas:** modo escenario y setlists, historial de versiones.
 
 ## Cómo se escribe un compás
