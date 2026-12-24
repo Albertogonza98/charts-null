@@ -115,15 +115,39 @@ export function pianoSVG({ ct, key, showScale, labels, picks }) {
   return `<svg class="pno" viewBox="0 0 ${W} ${wh + 20}" width="${W}" height="${wh + 20}" role="img" aria-label="Teclado">${w}${b}</svg>`;
 }
 
-// Texto para anotar en el compás a partir de lo que se tocó.
-export function shapeText({ kind, tuning, picks, keys, key, ct }) {
+// Nombre del acorde a partir de las notas tocadas (null si no se reconoce).
+const SHAPES = [['', [0, 4, 7]], ['m', [0, 3, 7]], ['7', [0, 4, 7, 10]], ['maj7', [0, 4, 7, 11]], ['m7', [0, 3, 7, 10]],
+  ['sus4', [0, 5, 7]], ['sus2', [0, 2, 7]], ['5', [0, 7]], ['dim', [0, 3, 6]], ['aug', [0, 4, 8]], ['6', [0, 4, 7, 9]],
+  ['m6', [0, 3, 7, 9]], ['m7b5', [0, 3, 6, 10]], ['dim7', [0, 3, 6, 9]], ['add9', [0, 2, 4, 7]], ['madd9', [0, 2, 3, 7]],
+  ['9', [0, 2, 4, 7, 10]], ['maj9', [0, 2, 4, 7, 11]], ['m9', [0, 2, 3, 7, 10]], ['7sus4', [0, 5, 7, 10]], ['mMaj7', [0, 3, 7, 11]],
+  ['', [0, 4]], ['m', [0, 3]], ['7', [0, 4, 10]], ['maj7', [0, 4, 11]], ['m7', [0, 3, 10]]];
+export function nameNotes(pcsIn, bass, key) {
+  const pcs = [...new Set(pcsIn)];
+  if (pcs.length < 2) return null;
+  const roots = bass != null ? [bass, ...pcs.filter((p) => p !== bass)] : pcs;
+  for (const [q, ivs] of SHAPES) {
+    if (ivs.length !== pcs.length) continue;
+    for (const r of roots) {
+      const set = pcs.map((p) => (p - r + 12) % 12).sort((a, b) => a - b);
+      if (set.every((v, i) => v === ivs[i])) return nm(r, key) + q + (bass != null && bass !== r ? '/' + nm(bass, key) : '');
+    }
+  }
+  return null;
+}
+
+// Texto para anotar en el compás a partir de lo que se tocó. El nombre sale de las notas tocadas, no del compás.
+export function shapeText({ kind, tuning, picks, keys, key }) {
   if (kind === 'piano') {
     const ks = [...keys].sort((a, b) => a - b);
-    return ks.length ? ks.map((k) => nm(k % 12, key)).join('-') : '';
+    if (!ks.length) return '';
+    const notes = ks.map((k) => nm(k % 12, key)).join('-'), n = nameNotes(ks.map((k) => k % 12), ks[0] % 12, key);
+    return n ? n + ' (' + notes + ')' : notes;
   }
   if (!picks.some((f) => f != null)) return '';
-  if (kind === 'bajo') return picks.map((f, s) => (f == null ? null : nm((pcOf(tuning[s]) + f) % 12, key))).filter(Boolean).join('-');
+  const pcs = picks.map((f, s) => (f == null ? null : (pcOf(tuning[s]) + f) % 12)).filter((p) => p != null);
+  const n = nameNotes(pcs, pcs[0], key);
+  if (kind === 'bajo') { const notes = pcs.map((p) => nm(p, key)).join('-'); return n && new Set(pcs).size > 2 ? n + ' (' + notes + ')' : notes; }
   const big = picks.some((f) => f != null && f > 9);
   const shape = picks.map((f) => (f == null ? 'x' : String(f))).join(big ? '-' : '');
-  return (ct ? ct.sym + ' ' : '') + '(' + shape + ')';
+  return (n ? n + ' ' : '') + '(' + shape + ')';
 }
