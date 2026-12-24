@@ -5,11 +5,35 @@
 const FB = 'https://www.gstatic.com/firebasejs/10.14.1/';
 export const DEFAULT_INSTRUMENTS = ['Batería', 'Guitarra', 'Bajo', 'Voz', 'Teclados'];
 
+// Los ids de compás llegan de Firestore, donde cualquier integrante puede guardar el texto que quiera,
+// y la app arma rutas con puntos a partir de ellos ('chords.' + id). Un tramo como __proto__ haría que
+// esas rutas escribieran en Object.prototype, así que una ruta con un tramo así no se usa (null).
+export function pathKeys(path) {
+  const ks = String(path).split('.');
+  return ks.some((k) => k === '__proto__' || k === 'constructor' || k === 'prototype') ? null : ks;
+}
+export const getField = (o, f) => { const ks = pathKeys(f); return ks ? ks.reduce((a, k) => (a == null ? a : a[k]), o) : undefined; };
+export function setField(o, f, v) {
+  const ks = pathKeys(f); if (!ks) return;
+  let t = o;
+  ks.slice(0, -1).forEach((k) => { if (!t[k] || typeof t[k] !== 'object') t[k] = {}; t = t[k]; });
+  t[ks[ks.length - 1]] = v;
+}
+// Deja una sección leída de la base con la forma que la app espera: barIds es una lista de ids como
+// los de newId (letras y números) y chords solo trae texto de esos compases. Lo demás se descarta.
+const BAR_ID = /^[A-Za-z0-9]+$/;
+export function cleanSec(x) {
+  const barIds = [...new Set(Array.isArray(x.barIds) ? x.barIds.filter((b) => typeof b === 'string' && BAR_ID.test(b)) : [])];
+  const chords = {};
+  if (x.chords && typeof x.chords === 'object') for (const b of barIds) if (Object.hasOwn(x.chords, b) && typeof x.chords[b] === 'string') chords[b] = x.chords[b];
+  return { ...x, barIds, chords };
+}
+
 // Convierte {'bars.x': 1, inst: 'Bajo'} en {bars: {x: 1}, inst: 'Bajo'} para guardar con merge.
-function nest(patch, map) {
+export function nest(patch, map) {
   const o = {};
   for (const [k, v] of Object.entries(patch)) {
-    const ks = k.split('.');
+    const ks = pathKeys(k); if (!ks) continue;
     let t = o;
     ks.slice(0, -1).forEach((x) => { if (!t[x] || typeof t[x] !== 'object') t[x] = {}; t = t[x]; });
     t[ks[ks.length - 1]] = map(v);
@@ -81,7 +105,7 @@ async function fireStore(cfg) {
     updateBand: (id, patch) => F.updateDoc(F.doc(db, 'bands', id), conv(patch)),
     async createInvite(band, uid) {
       const code = newId() + newId();
-      await F.setDoc(F.doc(db, 'invites', code), { bandId: band.id, bandName: band.name, createdBy: uid, createdAt: Date.now() });
+      await F.setDoc(F.doc(db, 'invites', code), { bandId: band.id, bandName: band.name, createdBy: uid, createdAt: Date.now(), gen: +band.inviteGen || 0 });
       return code;
     },
     async readInvite(code) {
@@ -113,7 +137,7 @@ async function fireStore(cfg) {
       return batch.commit();
     },
     watchSections: (b, s, cb, err) =>
-      F.onSnapshot(F.collection(songRef(b, s), 'sections'), (q) => cb(list(q), q.metadata.hasPendingWrites), err),
+      F.onSnapshot(F.collection(songRef(b, s), 'sections'), (q) => cb(list(q).map(cleanSec), q.metadata.hasPendingWrites), err),
     async addSection(b, s, data) { const r = await F.addDoc(F.collection(songRef(b, s), 'sections'), data); return r.id; },
     updateSection: (b, s, id, patch) => F.updateDoc(F.doc(songRef(b, s), 'sections', id), conv(patch)),
     deleteSection: (b, s, id) => F.deleteDoc(F.doc(songRef(b, s), 'sections', id)),
@@ -139,7 +163,7 @@ function localStore() {
   const fire = () => { persist(); setTimeout(() => watchers.forEach((w) => w()), 0); };
   const watch = (fn) => { watchers.add(fn); setTimeout(fn, 0); return () => watchers.delete(fn); };
   const setPath = (o, path, v) => {
-    const ks = path.split('.');
+    const ks = pathKeys(path); if (!ks) return;
     let t = o;
     ks.slice(0, -1).forEach((k) => { if (typeof t[k] !== 'object' || !t[k]) t[k] = {}; t = t[k]; });
     const last = ks[ks.length - 1];
@@ -165,7 +189,7 @@ function localStore() {
       return add('bands', { name, memberIds: [m.uid], members: { [m.uid]: { name: m.name, role: 'admin', instrument } }, instruments: DEFAULT_INSTRUMENTS.slice(), createdAt: Date.now() });
     },
     updateBand: (id, patch) => upd('bands/' + id, patch),
-    async createInvite(band, uid) { const code = newId() + newId(); docs['invites/' + code] = { bandId: band.id, bandName: band.name, createdBy: uid, createdAt: Date.now() }; fire(); return code; },
+    async createInvite(band, uid) { const code = newId() + newId(); docs['invites/' + code] = { bandId: band.id, bandName: band.name, createdBy: uid, createdAt: Date.now(), gen: +band.inviteGen || 0 }; fire(); return code; },
     async readInvite(code) { return docs['invites/' + code] ? JSON.parse(JSON.stringify(docs['invites/' + code])) : null; },
     joinBand: (code, inv, m, instrument) => upd('bands/' + inv.bandId, { memberIds: { __union: [m.uid] }, ['members.' + m.uid]: { name: m.name, role: 'member', instrument, via: code } }),
     watchSongs: (b, cb) => watch(() => cb(kids('bands/' + b + '/songs'))),
@@ -176,7 +200,7 @@ function localStore() {
     },
     updateSong: (b, s, patch) => upd('bands/' + b + '/songs/' + s, patch),
     async deleteSong(b, s) { delTree('bands/' + b + '/songs/' + s); },
-    watchSections: (b, s, cb) => watch(() => cb(kids('bands/' + b + '/songs/' + s + '/sections'), false)),
+    watchSections: (b, s, cb) => watch(() => cb(kids('bands/' + b + '/songs/' + s + '/sections').map(cleanSec), false)),
     async addSection(b, s, data) { return add('bands/' + b + '/songs/' + s + '/sections', data); },
     updateSection: (b, s, id, patch) => upd('bands/' + b + '/songs/' + s + '/sections/' + id, patch),
     async deleteSection(b, s, id) { delTree('bands/' + b + '/songs/' + s + '/sections/' + id); },

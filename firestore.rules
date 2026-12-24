@@ -6,14 +6,21 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function bandData(bandId) { return get(/databases/$(database)/documents/bands/$(bandId)).data; }
     function isMember(bandId) { return signedIn() && request.auth.uid in bandData(bandId).memberIds; }
+    // Generación de invitaciones de una banda. Una invitación solo sirve si su gen es la de la banda;
+    // al quitar a un integrante la banda sube inviteGen y todos los links anteriores dejan de servir.
+    function gen(d) { return d.get('inviteGen', 0); }
 
     match /bands/{bandId} {
       function me() { return request.auth.uid; }
       function isAdmin() { return resource.data.members.get(me(), {}).get('role', '') == 'admin'; }
       function memberEdit() {
         return me() in resource.data.memberIds
-          && (isAdmin()
+          && ((isAdmin()
+                  // Quitar a alguien obliga a subir inviteGen: si no, vuelve a entrar con un link viejo.
+                  && (request.resource.data.memberIds.hasAll(resource.data.memberIds)
+                      || gen(request.resource.data) > gen(resource.data)))
               || (request.resource.data.memberIds == resource.data.memberIds
+                  && gen(request.resource.data) == gen(resource.data)
                   && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([me()])
                   && request.resource.data.members.get(me(), {}).get('role', '') == resource.data.members.get(me(), {}).get('role', '')));
       }
@@ -28,7 +35,8 @@ service cloud.firestore {
           && request.resource.data.members[me()].role == 'member'
           && code != ''
           && exists(/databases/$(database)/documents/invites/$(code))
-          && get(/databases/$(database)/documents/invites/$(code)).data.bandId == bandId;
+          && get(/databases/$(database)/documents/invites/$(code)).data.bandId == bandId
+          && get(/databases/$(database)/documents/invites/$(code)).data.get('gen', 0) == gen(resource.data);
       }
 
       allow read: if signedIn() && me() in resource.data.memberIds;
@@ -51,7 +59,8 @@ service cloud.firestore {
       allow list: if false;
       allow create: if signedIn()
         && request.resource.data.createdBy == request.auth.uid
-        && isMember(request.resource.data.bandId);
+        && isMember(request.resource.data.bandId)
+        && request.resource.data.get('gen', 0) == gen(bandData(request.resource.data.bandId));
       allow delete: if signedIn() && isMember(resource.data.bandId);
     }
   }

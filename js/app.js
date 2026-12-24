@@ -1,7 +1,7 @@
 // Charts Null · etapa 1: banda, invitaciones y chart general compartido en vivo.
 import * as T from './theory.js';
 import { toText, makePdf, parseText, setNums, count, repRange } from './export.js';
-import { makeStore, newId, DEFAULT_INSTRUMENTS } from './store.js';
+import { makeStore, newId, DEFAULT_INSTRUMENTS, getField, setField } from './store.js';
 import { CONFIG } from './firebase-config.js';
 import { TUNINGS, kindOf, chordTones, fretboardSVG, pianoSVG, shapeText } from './instruments.js';
 import { play, stringMidis, keyMidi, chordMidis } from './sound.js';
@@ -133,8 +133,6 @@ function writeSong(field, value, delay = 450, record = true) {
 function flushAll() { flushParts(); for (const [k, p] of pending) { clearTimeout(p.timer); pending.delete(k); const [id, f] = k.split('|'); if (id === 'song') S.store.updateSong(S.bandId, S.songId, { [f]: p.value }).catch(failed); else S.store.updateSection(S.bandId, S.songId, id, { [f]: p.value }).catch(failed); } }
 function touchSong() { if (Date.now() - touchT < 20000) return; touchT = Date.now(); S.store.updateSong(S.bandId, S.songId, { updatedBy: S.user.name, updatedAt: Date.now() }).catch(() => {}); }
 function failed(e) { console.warn(e); toast('No se pudo guardar: revisa tu conexión o permisos'); }
-const getField = (o, f) => f.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
-function setField(o, f, v) { const ks = f.split('.'); let t = o; ks.slice(0, -1).forEach((k) => { if (!t[k] || typeof t[k] !== 'object') t[k] = {}; t = t[k]; }); t[ks[ks.length - 1]] = v; }
 function pushUndo(e) { const last = undoStack[undoStack.length - 1]; if (last && last.t === e.t && last.secId === e.secId && last.field === e.field && Date.now() - last.at < 1200) { last.at = Date.now(); return; } e.at = Date.now(); undoStack.push(e); if (undoStack.length > 100) undoStack.shift(); }
 function undo() {
   const e = undoStack.pop(); if (!e) return toast('Nada que deshacer');
@@ -223,7 +221,7 @@ async function renderJoin() {
   $('jx').onclick = endJoin;
   $('jn').onclick = async () => { $('jn').disabled = true;
     try { await S.store.joinBand(S.joinCode, inv, S.user, $('ji').value); S.bandId = inv.bandId; try { localStorage.setItem('cn-band', inv.bandId); } catch (e) {} toast('Ya eres parte de ' + inv.bandName); endJoin(); }
-    catch (e) { failed(e); $('jn').disabled = false; } };
+    catch (e) { console.warn(e); toast(e.code === 'permission-denied' ? 'Esta invitación ya no sirve. Pide un link nuevo a tu banda' : 'No se pudo unir: revisa tu conexión'); $('jn').disabled = false; } };
 }
 function endJoin() { S.joinCode = null; S.joinInv = null; history.replaceState(null, '', location.pathname + '#canciones'); route(); }
 
@@ -249,7 +247,7 @@ function renderBand() {
   S.view = 'band'; const b = band(); if (!b) return;
   const me = S.user.uid, admin = b.members?.[me]?.role === 'admin';
   const mem = Object.entries(b.members || {}).filter(([id]) => (b.memberIds || []).includes(id));
-  const inv = S.invite && S.invite.bandId === b.id ? S.invite.url : '';
+  const gen = +b.inviteGen || 0, inv = S.invite && S.invite.bandId === b.id && S.invite.gen === gen ? S.invite.url : '';
   shell(`<span class="bname">${esc(b.name)}</span>`, `<section class="card"><h2>Banda</h2>
       <label class="fld">Nombre<input id="bname" value="${esc(b.name)}"></label>
       <h3>Integrantes</h3><ul class="mem">${mem.map(([id, m]) => `<li><span class="av">${esc((m.name || '?').charAt(0).toUpperCase())}</span><div><b>${esc(m.name)}${id === me ? ' (tú)' : ''}</b><small>${esc(m.instrument || '')} · ${m.role === 'admin' ? 'admin' : 'edita'}</small></div>${id === me ? `<select id="myi" aria-label="Tu instrumento">${instOptions(m.instrument, b.instruments)}</select>` : admin ? `<button type="button" class="sm" data-kick="${esc(id)}">Quitar</button>` : ''}</li>`).join('')}</ul>
@@ -264,10 +262,12 @@ function renderBand() {
     <section class="card"><h2>Tu cuenta</h2><p>${esc(S.user.name)}${S.user.email ? ' · ' + esc(S.user.email) : ''}${S.store.mode === 'local' ? ' · modo de prueba' : ''}</p><button type="button" id="out">Salir</button></section>`);
   $('bname').onchange = (e) => { const v = e.target.value.trim(); if (v) S.store.updateBand(b.id, { name: v }).catch(failed); };
   if ($('myi')) $('myi').onchange = (e) => S.store.updateBand(b.id, { ['members.' + me + '.instrument']: e.target.value }).catch(failed);
-  $('invb').onclick = async () => { if (inv) return copy(inv, 'Link copiado'); try { const code = await S.store.createInvite(b, me); const url = location.origin + location.pathname + '?unirse=' + code; S.invite = { bandId: b.id, url }; if ($('invl')) { $('invl').value = url; $('invb').textContent = 'Copiar'; $('invb').onclick = () => copy(url, 'Link copiado'); } copy(url, 'Link creado y copiado'); } catch (e) { failed(e); } };
+  $('invb').onclick = async () => { if (inv) return copy(inv, 'Link copiado'); try { const code = await S.store.createInvite(b, me); const url = location.origin + location.pathname + '?unirse=' + code; S.invite = { bandId: b.id, url, gen }; if ($('invl')) { $('invl').value = url; $('invb').textContent = 'Copiar'; $('invb').onclick = () => copy(url, 'Link copiado'); } copy(url, 'Link creado y copiado'); } catch (e) { failed(e); } };
   $('addi').onclick = () => { const v = $('newi').value.trim(); if (!v) return; if ((b.instruments || []).includes(v)) return toast('Ya está'); S.store.updateBand(b.id, { instruments: (b.instruments || []).concat(v) }).catch(failed); };
   app.querySelectorAll('[data-rmi]').forEach((x) => (x.onclick = () => S.store.updateBand(b.id, { instruments: (b.instruments || []).filter((i) => i !== x.dataset.rmi) }).catch(failed)));
-  app.querySelectorAll('[data-kick]').forEach((x) => (x.onclick = () => { if (!x.dataset.sure) { x.dataset.sure = 1; x.textContent = '¿Seguro?'; return; } const id = x.dataset.kick; S.store.updateBand(b.id, { memberIds: (b.memberIds || []).filter((m) => m !== id), ['members.' + id]: { __del: 1 } }).catch(failed); }));
+  app.querySelectorAll('[data-kick]').forEach((x) => (x.onclick = () => { if (!x.dataset.sure) { x.dataset.sure = 1; x.textContent = '¿Seguro?'; return; } const id = x.dataset.kick; S.invite = null;
+    // Subir inviteGen retira todos los links de invitación anteriores, para que quien sale no pueda volver a entrar con uno.
+    S.store.updateBand(b.id, { memberIds: (b.memberIds || []).filter((m) => m !== id), ['members.' + id]: { __del: 1 }, inviteGen: gen + 1 }).then(() => toast('Listo. Los links de invitación anteriores ya no sirven'), failed); }));
   $('out').onclick = () => S.store.signOut();
 }
 function copy(t, msg) { try { navigator.clipboard.writeText(t).then(() => toast(msg), () => toast('Cópialo a mano')); } catch (e) { toast('Cópialo a mano'); } }
@@ -360,7 +360,7 @@ function secHTML(s, x, i, isLast) {
   const rows = rowsHTML(x, isLast, (id, k, cl) => `<div class="${cl.join(' ')}"><span class="eb"></span><input class="ch${S.nums ? ' ro' : ''}" data-s="${esc(x.id)}" data-b="${esc(id)}" value="${esc(showChord(x.chords?.[id] ?? '', s.key))}"${S.nums ? ' readonly' : ''} placeholder="·" aria-label="Sección ${L}, compás ${k + 1}" autocomplete="off" autocapitalize="off" spellcheck="false"></div>`);
   const cnt = count({ bars: ids, repeat: rep, repFrom: x.repFrom, repTo: x.repTo });
   return `<div class="sec" data-s="${esc(x.id)}"><div class="sh"><span class="let">${L}</span>
-    <input class="nm" data-f="name" value="${esc(x.name)}" aria-label="Nombre de la sección ${L}"><span class="cnt">${cnt}</span>
+    <input class="nm" data-f="name" value="${esc(x.name)}" aria-label="Nombre de la sección ${L}"><span class="cnt">${esc(cnt)}</span>
     <label>Repetir <select data-f="repeat">${[1, 2, 3, 4, 6, 8].map((n) => `<option value="${n}"${rep === n ? ' selected' : ''}>x${n}</option>`).join('')}</select></label>
     ${rep > 1 ? `<span class="rng">compases <input type="number" inputmode="numeric" class="num" data-rf="repFrom" min="1" max="${ids.length}" value="${esc(x.repFrom || 1)}" aria-label="Repetir desde el compás"> a <input type="number" inputmode="numeric" class="num" data-rf="repTo" min="1" max="${ids.length}" value="${esc(x.repTo || ids.length)}" aria-label="Repetir hasta el compás"></span>` : ''}
     <input class="sm" data-f="meter" value="${esc(x.meter)}" placeholder="Compás" aria-label="Compás de la sección" title="Vacío = el compás de la canción">
