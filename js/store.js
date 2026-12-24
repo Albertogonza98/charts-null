@@ -1,0 +1,172 @@
+// Capa de datos de Charts Null.
+// Con Firebase configurado usa Firestore + login de Google.
+// Sin configurar, usa un modo de prueba que guarda solo en este navegador.
+
+const FB = 'https://www.gstatic.com/firebasejs/10.14.1/';
+export const DEFAULT_INSTRUMENTS = ['Batería', 'Guitarra', 'Bajo', 'Voz', 'Teclados'];
+
+export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+export async function makeStore(cfg) {
+  const ok = cfg && cfg.apiKey && !/^PEGA/.test(cfg.apiKey);
+  return ok ? fireStore(cfg) : localStore();
+}
+
+// ---------------- Firebase ----------------
+async function fireStore(cfg) {
+  const [A, Au, F] = await Promise.all([
+    import(FB + 'firebase-app.js'),
+    import(FB + 'firebase-auth.js'),
+    import(FB + 'firebase-firestore.js'),
+  ]);
+  const app = A.initializeApp(cfg);
+  const auth = Au.getAuth(app);
+  let db;
+  try {
+    db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) });
+  } catch (e) {
+    db = F.getFirestore(app);
+  }
+  const conv = (p) => {
+    const o = {};
+    for (const [k, v] of Object.entries(p)) {
+      if (v && typeof v === 'object' && v.__union) o[k] = F.arrayUnion(...v.__union);
+      else if (v && typeof v === 'object' && v.__del) o[k] = F.deleteField();
+      else o[k] = v;
+    }
+    return o;
+  };
+  const list = (s) => s.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const songRef = (b, s) => F.doc(db, 'bands', b, 'songs', s);
+  const mapUser = (u) => u && { uid: u.uid, name: u.displayName || u.email || 'Sin nombre', email: u.email || '' };
+  Au.getRedirectResult(auth).catch(() => {});
+
+  return {
+    mode: 'firebase',
+    onUser: (cb) => Au.onAuthStateChanged(auth, (u) => cb(mapUser(u))),
+    async signIn() {
+      const prov = new Au.GoogleAuthProvider();
+      try {
+        await Au.signInWithPopup(auth, prov);
+      } catch (e) {
+        if (/popup-blocked|operation-not-supported|cancelled-popup/.test(e.code || '')) return Au.signInWithRedirect(auth, prov);
+        throw e;
+      }
+    },
+    signOut: () => Au.signOut(auth),
+    watchBands: (uid, cb, err) =>
+      F.onSnapshot(F.query(F.collection(db, 'bands'), F.where('memberIds', 'array-contains', uid)), (s) => cb(list(s)), err),
+    async createBand(name, me, instrument) {
+      const r = await F.addDoc(F.collection(db, 'bands'), {
+        name,
+        memberIds: [me.uid],
+        members: { [me.uid]: { name: me.name, role: 'admin', instrument } },
+        instruments: DEFAULT_INSTRUMENTS.slice(),
+        createdAt: Date.now(),
+      });
+      return r.id;
+    },
+    updateBand: (id, patch) => F.updateDoc(F.doc(db, 'bands', id), conv(patch)),
+    async createInvite(band, uid) {
+      const code = newId() + newId();
+      await F.setDoc(F.doc(db, 'invites', code), { bandId: band.id, bandName: band.name, createdBy: uid, createdAt: Date.now() });
+      return code;
+    },
+    async readInvite(code) {
+      const s = await F.getDoc(F.doc(db, 'invites', code));
+      return s.exists() ? s.data() : null;
+    },
+    joinBand: (code, inv, me, instrument) =>
+      F.updateDoc(F.doc(db, 'bands', inv.bandId), {
+        memberIds: F.arrayUnion(me.uid),
+        ['members.' + me.uid]: { name: me.name, role: 'member', instrument, via: code },
+      }),
+    watchSongs: (b, cb, err) => F.onSnapshot(F.collection(db, 'bands', b, 'songs'), (s) => cb(list(s)), err),
+    async createSong(b, song, sections) {
+      const ref = F.doc(F.collection(db, 'bands', b, 'songs'));
+      const batch = F.writeBatch(db);
+      batch.set(ref, song);
+      sections.forEach((x) => batch.set(F.doc(F.collection(ref, 'sections')), x));
+      await batch.commit();
+      return ref.id;
+    },
+    updateSong: (b, s, patch) => F.updateDoc(songRef(b, s), conv(patch)),
+    async deleteSong(b, s) {
+      const batch = F.writeBatch(db);
+      for (const sub of ['sections', 'presence']) {
+        const q = await F.getDocs(F.collection(songRef(b, s), sub));
+        q.docs.forEach((d) => batch.delete(d.ref));
+      }
+      batch.delete(songRef(b, s));
+      return batch.commit();
+    },
+    watchSections: (b, s, cb, err) =>
+      F.onSnapshot(F.collection(songRef(b, s), 'sections'), (q) => cb(list(q), q.metadata.hasPendingWrites), err),
+    addSection: (b, s, data) => F.addDoc(F.collection(songRef(b, s), 'sections'), data),
+    updateSection: (b, s, id, patch) => F.updateDoc(F.doc(songRef(b, s), 'sections', id), conv(patch)),
+    deleteSection: (b, s, id) => F.deleteDoc(F.doc(songRef(b, s), 'sections', id)),
+    setPresence: (b, s, uid, data) => F.setDoc(F.doc(songRef(b, s), 'presence', uid), { ...data, at: Date.now() }),
+    watchPresence: (b, s, cb) => F.onSnapshot(F.collection(songRef(b, s), 'presence'), (q) => cb(list(q)), () => {}),
+  };
+}
+
+// ---------------- Modo de prueba local ----------------
+function localStore() {
+  const KEY = 'charts-null-local-v1';
+  let docs = {};
+  try { docs = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { docs = {}; }
+  const watchers = new Set();
+  const me = { uid: 'local', name: 'Tú (modo de prueba)', email: '' };
+  let userCb = null, signed = false;
+  try { signed = localStorage.getItem(KEY + '-in') === '1'; } catch (e) {}
+  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(docs)); } catch (e) {} };
+  const kids = (col) => Object.keys(docs).filter((p) => p.startsWith(col + '/') && !p.slice(col.length + 1).includes('/'))
+    .map((p) => ({ id: p.slice(col.length + 1), ...JSON.parse(JSON.stringify(docs[p])) }));
+  const fire = () => { persist(); setTimeout(() => watchers.forEach((w) => w()), 0); };
+  const watch = (fn) => { watchers.add(fn); setTimeout(fn, 0); return () => watchers.delete(fn); };
+  const setPath = (o, path, v) => {
+    const ks = path.split('.');
+    let t = o;
+    ks.slice(0, -1).forEach((k) => { if (typeof t[k] !== 'object' || !t[k]) t[k] = {}; t = t[k]; });
+    const last = ks[ks.length - 1];
+    if (v && typeof v === 'object' && v.__del) delete t[last];
+    else if (v && typeof v === 'object' && v.__union) { const a = Array.isArray(t[last]) ? t[last] : []; v.__union.forEach((x) => { if (!a.includes(x)) a.push(x); }); t[last] = a; }
+    else t[last] = v;
+  };
+  const upd = (path, patch) => {
+    if (!docs[path]) return Promise.reject(new Error('No existe'));
+    for (const [k, v] of Object.entries(patch)) setPath(docs[path], k, v);
+    fire();
+    return Promise.resolve();
+  };
+  const add = (col, data) => { const id = newId(); docs[col + '/' + id] = JSON.parse(JSON.stringify(data)); fire(); return id; };
+  const delTree = (p) => { Object.keys(docs).forEach((k) => { if (k === p || k.startsWith(p + '/')) delete docs[k]; }); fire(); };
+  return {
+    mode: 'local',
+    onUser(cb) { userCb = cb; setTimeout(() => cb(signed ? me : null), 0); return () => {}; },
+    async signIn() { signed = true; try { localStorage.setItem(KEY + '-in', '1'); } catch (e) {} userCb && userCb(me); },
+    async signOut() { signed = false; try { localStorage.removeItem(KEY + '-in'); } catch (e) {} userCb && userCb(null); },
+    watchBands: (uid, cb) => watch(() => cb(kids('bands').filter((b) => (b.memberIds || []).includes(uid)))),
+    async createBand(name, m, instrument) {
+      return add('bands', { name, memberIds: [m.uid], members: { [m.uid]: { name: m.name, role: 'admin', instrument } }, instruments: DEFAULT_INSTRUMENTS.slice(), createdAt: Date.now() });
+    },
+    updateBand: (id, patch) => upd('bands/' + id, patch),
+    async createInvite(band, uid) { const code = newId() + newId(); docs['invites/' + code] = { bandId: band.id, bandName: band.name, createdBy: uid, createdAt: Date.now() }; fire(); return code; },
+    async readInvite(code) { return docs['invites/' + code] ? JSON.parse(JSON.stringify(docs['invites/' + code])) : null; },
+    joinBand: (code, inv, m, instrument) => upd('bands/' + inv.bandId, { memberIds: { __union: [m.uid] }, ['members.' + m.uid]: { name: m.name, role: 'member', instrument, via: code } }),
+    watchSongs: (b, cb) => watch(() => cb(kids('bands/' + b + '/songs'))),
+    async createSong(b, song, sections) {
+      const id = add('bands/' + b + '/songs', song);
+      sections.forEach((x) => add('bands/' + b + '/songs/' + id + '/sections', x));
+      return id;
+    },
+    updateSong: (b, s, patch) => upd('bands/' + b + '/songs/' + s, patch),
+    async deleteSong(b, s) { delTree('bands/' + b + '/songs/' + s); },
+    watchSections: (b, s, cb) => watch(() => cb(kids('bands/' + b + '/songs/' + s + '/sections'), false)),
+    async addSection(b, s, data) { return add('bands/' + b + '/songs/' + s + '/sections', data); },
+    updateSection: (b, s, id, patch) => upd('bands/' + b + '/songs/' + s + '/sections/' + id, patch),
+    async deleteSection(b, s, id) { delTree('bands/' + b + '/songs/' + s + '/sections/' + id); },
+    async setPresence() {},
+    watchPresence: () => () => {},
+  };
+}

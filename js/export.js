@@ -1,0 +1,108 @@
+// Exportar e importar charts de Charts Null (texto y PDF), tomado de Charts de la banda.
+import {toks,tok,showTok,SUP} from './theory.js';
+let nums=false;
+export function setNums(v){nums=!!v}
+const count=s=>s.repeat>1?`(${s.bars.length} x${s.repeat})`:`(${s.bars.length})`;
+// ---------- texto ----------
+function meterLabel(c,i){const s=c.sections[i],m=s.meter||c.meter,prev=i?(c.sections[i-1].meter||c.meter):c.meter;return (s.meter||m!==prev)?m+(s.group?' = '+s.group:''):''}
+function barShow(c,b){return toks(b).filter(t=>tok(t).k!=='end').map(t=>nums?showTok(t,c.key):t).join(' ')}
+function endOf(b){const e=toks(b).map(tok).find(x=>x.k==='end');return e?'['+e.n+'. ':''}
+function toText(c){
+  const out=[`${(c.title||'').toUpperCase()}   ${c.version||''}`,`TEMPO: ♩ = ${c.tempo}   COMPÁS: ${c.meter}   TONO: ${c.key}   FEEL: ${c.feel}`+(nums?'   (números)':''),`FORMA: ${c.sections.map(s=>s.name).join(' – ')}`,''];
+  const last=c.sections.length-1;
+  c.sections.forEach((s,i)=>{
+    const L=String.fromCharCode(65+(i%26)),ml=meterLabel(c,i);
+    out.push(`[${L}] ${(s.name||'').toUpperCase()} ${count(s)}${ml?' — '+ml:''}${s.drums?'   '+s.drums:''}`);
+    for(let r=0;r*4<s.bars.length;r++){
+      const seg=s.bars.slice(r*4,r*4+4),lastRow=(r+1)*4>=s.bars.length;
+      let line=(r===0&&s.repeat>1?'|: ':'| ')+seg.map(b=>(endOf(b)+barShow(c,b)).padEnd(7)).join(' | ');
+      line+=lastRow?(s.repeat>1?' :|  x'+s.repeat:i===last?' |]':' ||'):' |';
+      out.push(line);
+    }
+    if(s.bass)out.push('   Bajo/guitarra: '+s.bass);
+    if(s.notes)out.push('   Notas: '+s.notes);
+    if(s.nav)out.push('   '+s.nav);
+    out.push('');
+  });
+  return out.join('\n');
+}
+
+// ---------- PDF ----------
+const lat=s=>String(s??'').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g,m=>'('+[...m].map(ch=>SUP.indexOf(ch)).join('')+')').replace(/[–—]/g,'-').replace(/♩/g,'').replace(/[^\x00-\xFF]/g,'');
+function makePdf(c){
+  const {jsPDF}=window.jspdf,d=new jsPDF({unit:'pt',format:'letter'}),W=612,H=792,M=42,cw=(W-2*M-24)/4,rh=32;
+  let y=M+16;
+  const para=(txt,sty,sz)=>{d.setFont('helvetica',sty);d.setFontSize(sz);const l=d.splitTextToSize(lat(txt),W-2*M);d.text(l,M,y+4);y+=l.length*(sz+3)+1};
+  d.setFont('helvetica','bold');d.setFontSize(24);d.text(lat(c.title),M,y);
+  d.setFont('helvetica','normal');d.setFontSize(10);d.text(lat(c.version),W-M,y,{align:'right'});
+  y+=18;d.setFontSize(10.5);d.text(lat(`Tempo: ${c.tempo} BPM    Compás: ${c.meter}    Tono: ${c.key}    Feel: ${c.feel}`+(nums?'    (números)':'')),M,y);
+  y+=14;const f=d.splitTextToSize(lat('Forma: '+c.sections.map(s=>s.name).join(' - ')),W-2*M);d.text(f,M,y);y+=f.length*12+2;
+  d.setLineWidth(1.2);d.line(M,y,W-M,y);y+=18;
+  const last=c.sections.length-1;
+  c.sections.forEach((s,i)=>{
+    const rows=Math.max(1,Math.ceil(s.bars.length/4)),notes=(s.drums?1:0)+(s.bass?1:0)+(s.nav?1:0);
+    if(y+22+rows*(rh+4)+notes*12>H-M+6){d.addPage();y=M+10}
+    const L=String.fromCharCode(65+(i%26));
+    d.setFillColor(204,36,24);d.rect(M,y-12,18,17,'F');d.setTextColor(255,255,255);d.setFont('helvetica','bold');d.setFontSize(12);d.text(L,M+9,y+1,{align:'center'});
+    d.setTextColor(20,20,20);d.setFontSize(12.5);const hd=lat(`${(s.name||'').toUpperCase()} ${count(s)}`),hw=d.getTextWidth(hd);d.text(hd,M+26,y+1);
+    const ml=meterLabel(c,i);if(ml){d.setFont('helvetica','normal');d.setFontSize(10.5);d.text(lat('Compás '+ml),M+34+hw,y+1)}
+    y+=10;
+    if(s.drums)para('Batería: '+s.drums,'bold',9);
+    if(s.nav)para(s.nav,'italic',9);
+    y+=4;
+    for(let r=0;r<rows;r++){
+      const seg=s.bars.slice(r*4,r*4+4),lastRow=r===rows-1,top=y;
+      d.setDrawColor(200,200,200);d.setLineWidth(.5);d.line(M,top+rh,M+seg.length*cw,top+rh);d.setDrawColor(20,20,20);
+      seg.forEach((b,j)=>{
+        const x=M+j*cw;d.setLineWidth(.9);d.line(x,top,x,top+rh);
+        if(r===0&&j===0&&s.repeat>1){d.setLineWidth(3);d.line(x,top,x,top+rh);d.setLineWidth(.9);d.line(x+5,top,x+5,top+rh);d.setFillColor(20,20,20);d.circle(x+9,top+rh*.38,1.4,'F');d.circle(x+9,top+rh*.62,1.4,'F')}
+        const e=toks(b).map(tok).find(z=>z.k==='end');
+        if(e){d.setLineWidth(.8);d.line(x+3,top+2,x+cw*.6,top+2);d.line(x+3,top+2,x+3,top+8);d.setFont('helvetica','bold');d.setFontSize(8);d.text(e.n+'.',x+6,top+10)}
+        let fs=15;const t=lat(barShow(c,b));d.setFont('helvetica','bold');d.setFontSize(fs);while(d.getTextWidth(t)>cw-18&&fs>8){fs--;d.setFontSize(fs)}
+        d.text(t,x+(r===0&&j===0&&s.repeat>1?14:8),top+rh-11);
+      });
+      const xr=M+seg.length*cw;
+      if(lastRow){
+        if(s.repeat>1){d.setFillColor(20,20,20);d.circle(xr-9,top+rh*.38,1.4,'F');d.circle(xr-9,top+rh*.62,1.4,'F');d.setLineWidth(.9);d.line(xr-5,top,xr-5,top+rh);d.setLineWidth(3);d.line(xr,top,xr,top+rh);d.setFont('helvetica','bold');d.setFontSize(11);d.text('x'+s.repeat,xr+5,top+rh/2+4)}
+        else if(i===last){d.setLineWidth(.9);d.line(xr-5,top,xr-5,top+rh);d.setLineWidth(3);d.line(xr,top,xr,top+rh)}
+        else{d.setLineWidth(.9);d.line(xr-4,top,xr-4,top+rh);d.line(xr,top,xr,top+rh)}
+      }else{d.setLineWidth(.9);d.line(xr,top,xr,top+rh)}
+      y+=rh+4;
+    }
+    if(s.bass)para('Bajo/guitarra: '+s.bass,'normal',9);
+    if(s.notes)para('Notas: '+s.notes,'bold',9);
+    y+=18;
+  });
+  return d.output('blob');
+}
+
+
+export function parseText(txt){
+  const lines=String(txt||'').replace(/\r/g,'').split('\n');
+  const c={title:'',version:'v1',tempo:'120',meter:'4/4',key:'C',feel:'',sections:[]};
+  let s=null,i=0;
+  for(const raw of lines){
+    const l=raw.trim();if(!l){continue}
+    if(i===0&&!l.startsWith('[')&&!l.startsWith('|')&&!/^TEMPO:/i.test(l)){{const t0=l.replace(/\s{2,}.*$/,'');c.title=t0.charAt(0)+t0.slice(1).toLowerCase();}const v=/\s{2,}(\S+)$/.exec(l);if(v)c.version=v[1];i++;continue}
+    i++;
+    let m;
+    if(/^TEMPO:/i.test(l)){
+      if(m=/TEMPO:\s*(?:♩\s*=\s*)?(\d+)/i.exec(l))c.tempo=m[1];
+      if(m=/COMP[AÁ]S:\s*(\d+\/\d+)/i.exec(l))c.meter=m[1];
+      if(m=/TONO:\s*([A-G][#b]?m?)/i.exec(l))c.key=m[1];
+      if(m=/FEEL:\s*(.+?)(\s{2,}|$)/i.exec(l))c.feel=m[1].replace(/\(números\)/,'').trim();
+      continue}
+    if(/^FORMA:/i.test(l))continue;
+    if(m=/^\[[A-Z]\]\s*(.+?)\s*\((\d+)(?:\s*x(\d+))?\)\s*(?:—\s*(\d+\/\d+)(?:\s*=\s*([\d+]+))?)?\s*(.*)$/.exec(l)){
+      s={name:m[1].charAt(0)+m[1].slice(1).toLowerCase(),repeat:+(m[3]||1),meter:m[4]&&m[4]!==c.meter?m[4]:'',group:m[5]||'',nav:'',notes:(m[6]||'').trim(),bars:[]};
+      c.sections.push(s);continue}
+    if(l.startsWith('|')&&s){
+      const inner=l.replace(/^\|:?/,'').replace(/(:?\|\]?|\|\|)\s*(x\d+)?\s*$/,'');
+      inner.split('|').map(x=>x.trim()).forEach(b=>{if(b!=='')s.bars.push(b.replace(/^\[(\d)\.\s*/,'[$1. '))});
+      continue}
+    if(s){const n=l.replace(/^(Bajo\/guitarra|Notas):\s*/i,'');s.notes=s.notes?s.notes+'. '+n:n}
+  }
+  if(!c.title)c.title='Canción importada';
+  return c;
+}
+export {toText,makePdf,count};

@@ -1,0 +1,58 @@
+rules_version = '2';
+// Reglas de seguridad de Charts Null: solo los integrantes de una banda ven y editan sus canciones.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function bandData(bandId) { return get(/databases/$(database)/documents/bands/$(bandId)).data; }
+    function isMember(bandId) { return signedIn() && request.auth.uid in bandData(bandId).memberIds; }
+
+    match /bands/{bandId} {
+      function me() { return request.auth.uid; }
+      function isAdmin() { return resource.data.members.get(me(), {}).get('role', '') == 'admin'; }
+      function memberEdit() {
+        return me() in resource.data.memberIds
+          && (isAdmin()
+              || (request.resource.data.memberIds == resource.data.memberIds
+                  && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([me()])
+                  && request.resource.data.members.get(me(), {}).get('role', '') == resource.data.members.get(me(), {}).get('role', '')));
+      }
+      function joining() {
+        let code = request.resource.data.members.get(me(), {}).get('via', '');
+        return !(me() in resource.data.memberIds)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'members'])
+          && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([me()])
+          && request.resource.data.memberIds.hasAll(resource.data.memberIds)
+          && request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1
+          && me() in request.resource.data.memberIds
+          && request.resource.data.members[me()].role == 'member'
+          && code != ''
+          && exists(/databases/$(database)/documents/invites/$(code))
+          && get(/databases/$(database)/documents/invites/$(code)).data.bandId == bandId;
+      }
+
+      allow read: if signedIn() && me() in resource.data.memberIds;
+      allow create: if signedIn()
+        && request.resource.data.memberIds == [me()]
+        && request.resource.data.members[me()].role == 'admin';
+      allow update: if signedIn() && (memberEdit() || joining());
+      allow delete: if signedIn() && isAdmin();
+
+      match /songs/{songId}/{rest=**} {
+        allow read, write: if isMember(bandId);
+      }
+      match /songs/{songId} {
+        allow read, write: if isMember(bandId);
+      }
+    }
+
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.createdBy == request.auth.uid
+        && isMember(request.resource.data.bandId);
+      allow delete: if signedIn() && isMember(resource.data.bandId);
+    }
+  }
+}
