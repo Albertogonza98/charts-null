@@ -5,6 +5,18 @@
 const FB = 'https://www.gstatic.com/firebasejs/10.14.1/';
 export const DEFAULT_INSTRUMENTS = ['Batería', 'Guitarra', 'Bajo', 'Voz', 'Teclados'];
 
+// Convierte {'bars.x': 1, inst: 'Bajo'} en {bars: {x: 1}, inst: 'Bajo'} para guardar con merge.
+function nest(patch, map) {
+  const o = {};
+  for (const [k, v] of Object.entries(patch)) {
+    const ks = k.split('.');
+    let t = o;
+    ks.slice(0, -1).forEach((x) => { if (!t[x] || typeof t[x] !== 'object') t[x] = {}; t = t[x]; });
+    t[ks[ks.length - 1]] = map(v);
+  }
+  return o;
+}
+
 export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 export async function makeStore(cfg) {
@@ -93,7 +105,7 @@ async function fireStore(cfg) {
     updateSong: (b, s, patch) => F.updateDoc(songRef(b, s), conv(patch)),
     async deleteSong(b, s) {
       const batch = F.writeBatch(db);
-      for (const sub of ['sections', 'presence']) {
+      for (const sub of ['sections', 'presence', 'parts']) {
         const q = await F.getDocs(F.collection(songRef(b, s), sub));
         q.docs.forEach((d) => batch.delete(d.ref));
       }
@@ -102,9 +114,11 @@ async function fireStore(cfg) {
     },
     watchSections: (b, s, cb, err) =>
       F.onSnapshot(F.collection(songRef(b, s), 'sections'), (q) => cb(list(q), q.metadata.hasPendingWrites), err),
-    addSection: (b, s, data) => F.addDoc(F.collection(songRef(b, s), 'sections'), data),
+    async addSection(b, s, data) { const r = await F.addDoc(F.collection(songRef(b, s), 'sections'), data); return r.id; },
     updateSection: (b, s, id, patch) => F.updateDoc(F.doc(songRef(b, s), 'sections', id), conv(patch)),
     deleteSection: (b, s, id) => F.deleteDoc(F.doc(songRef(b, s), 'sections', id)),
+    watchParts: (b, s, cb, err) => F.onSnapshot(F.collection(songRef(b, s), 'parts'), (q) => cb(list(q)), err || (() => {})),
+    updatePart: (b, s, id, patch) => F.setDoc(F.doc(songRef(b, s), 'parts', id), nest(patch, (v) => (v && typeof v === 'object' && v.__del ? F.deleteField() : v)), { merge: true }),
     setPresence: (b, s, uid, data) => F.setDoc(F.doc(songRef(b, s), 'presence', uid), { ...data, at: Date.now() }),
     watchPresence: (b, s, cb) => F.onSnapshot(F.collection(songRef(b, s), 'presence'), (q) => cb(list(q)), () => {}),
   };
@@ -166,6 +180,8 @@ function localStore() {
     async addSection(b, s, data) { return add('bands/' + b + '/songs/' + s + '/sections', data); },
     updateSection: (b, s, id, patch) => upd('bands/' + b + '/songs/' + s + '/sections/' + id, patch),
     async deleteSection(b, s, id) { delTree('bands/' + b + '/songs/' + s + '/sections/' + id); },
+    watchParts: (b, s, cb) => watch(() => cb(kids('bands/' + b + '/songs/' + s + '/parts'))),
+    async updatePart(b, s, id, patch) { const p = 'bands/' + b + '/songs/' + s + '/parts/' + id; if (!docs[p]) docs[p] = {}; return upd(p, patch); },
     async setPresence() {},
     watchPresence: () => () => {},
   };

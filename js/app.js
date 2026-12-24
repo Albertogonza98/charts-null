@@ -11,9 +11,9 @@ const LET = (i) => String.fromCharCode(65 + (i % 26));
 
 const S = {
   store: null, user: null, bands: [], bandId: null, songs: [], songId: null, secs: [], pres: [],
-  view: 'load', nums: false, sev: false, act: { s: null, b: null }, joinCode: null, joinInv: null,
+  view: 'load', tab: 'General', parts: [], nums: false, sev: false, act: { s: null, b: null }, joinCode: null, joinInv: null,
 };
-const U = { bands: null, songs: null, secs: null, pres: null };
+const U = { bands: null, songs: null, secs: null, pres: null, parts: null };
 const pending = new Map();
 const undoStack = [];
 let anT, presT = {}, touchT = 0, renderedSig = '';
@@ -43,6 +43,70 @@ const legacy = () => {
     sections: S.secs.map((x) => ({ name: x.name, repeat: x.repeat || 1, meter: x.meter || '', group: x.group || '', nav: x.nav || '', notes: x.notes || '', bars: (x.barIds || []).map((id) => x.chords?.[id] ?? '') })) };
 };
 
+// ---------- partes por instrumento ----------
+// Cada parte guarda sus notas por id de compás del general, así siguen a su compás.
+const PH = { 'Batería': 'Groove, hits, cortes, fills', 'Guitarra': 'Textura, voicings, riff', 'Bajo': 'Línea, pedal, unísonos', 'Voz': 'Entradas, armonías, letra', 'Teclados': 'Sonido, voicings, pads' };
+const PCHIPS = {
+  'Batería': ['FILL', 'HITS', 'CORTE', 'CRASH', 'KICK + BAJO', '>', '½ TIEMPO', 'RIDE', 'HH'],
+  'Guitarra': ['RIFF A', 'RIFF B', 'PALM MUTE', 'ARPEGIO', 'UNÍSONO', 'TACET', 'SOLO'],
+  'Bajo': ['PEDAL', 'UNÍSONO', 'RIFF A', 'TACET', 'ENTRA'],
+  'Voz': ['ENTRA', 'ARMONÍA', 'DOBLE', 'TACET', 'AD LIB'],
+  'Teclados': ['PAD', 'ARPEGIO', 'PIANO', 'ÓRGANO', 'TACET', 'SOLO'],
+};
+const partId = (inst, secId) => inst.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '') + '_' + secId;
+const getPart = (inst, secId) => S.parts.find((p) => p.id === partId(inst, secId)) || null;
+const pendingParts = new Map();
+function writePart(secId, field, value, delay = 450, record = true, inst = S.tab) {
+  const id = partId(inst, secId);
+  let p = S.parts.find((x) => x.id === id);
+  if (!p) { p = { id, inst, sec: secId, bars: {}, review: {} }; S.parts.push(p); }
+  if (record) pushUndo({ t: 'part', secId, inst, field, before: getField(p, field) });
+  if (value && value.__del) { const ks = field.split('.'), o = getField(p, ks.slice(0, -1).join('.')); if (o) delete o[ks[ks.length - 1]]; } else setField(p, field, value);
+  const k = id + '|' + field, q = pendingParts.get(k);
+  if (q) clearTimeout(q.timer);
+  const run = () => { pendingParts.delete(k); S.store.updatePart(S.bandId, S.songId, id, { inst, sec: secId, [field]: value }).catch(failed); touchSong(); };
+  if (!delay) return run();
+  pendingParts.set(k, { value, timer: setTimeout(run, delay), id, inst, secId, field });
+}
+function flushParts(match) { for (const [k, q] of pendingParts) { if (match && !match(q)) continue; clearTimeout(q.timer); pendingParts.delete(k); S.store.updatePart(S.bandId, S.songId, q.id, { inst: q.inst, sec: q.secId, [q.field]: q.value }).catch(failed); } }
+// Cuando cambia un acorde del general, las partes con algo en ese compás quedan por revisar.
+function markReview(secId, barIds) {
+  S.parts.filter((p) => p.sec === secId).forEach((p) => {
+    const ids = barIds.filter((b) => (p.bars?.[b] || '').trim() && !p.review?.[b]);
+    if (!ids.length) return;
+    const patch = { inst: p.inst, sec: secId };
+    ids.forEach((b) => { patch['review.' + b] = true; setField(p, 'review.' + b, true); });
+    S.store.updatePart(S.bandId, S.songId, p.id, patch).catch(() => {});
+  });
+}
+function orphans(inst) {
+  const out = [];
+  S.parts.filter((p) => p.inst === inst).forEach((p) => {
+    const sec = S.secs.find((x) => x.id === p.sec);
+    Object.entries(p.bars || {}).forEach(([bid, v]) => { if (!(v || '').trim()) return; if (!sec || !(sec.barIds || []).includes(bid)) out.push({ p, bid, v, where: sec ? sec.name : 'Sección borrada' }); });
+    if (!sec && ((p.notes || '').trim() || (p.tab || '').trim())) out.push({ p, bid: '', v: [p.notes, p.tab].filter(Boolean).join(' / '), where: 'Sección borrada' });
+  });
+  return out;
+}
+const legacyPart = (inst) => {
+  const L = legacy(); L.title = L.title + ' — ' + inst;
+  L.sections.forEach((ls, i) => { const x = S.secs[i], p = getPart(inst, x.id);
+    ls.subs = (x.barIds || []).map((id) => p?.bars?.[id] || '');
+    const extra = (p?.notes || '').trim(); ls.notes = [ls.notes, extra && inst + ': ' + extra].filter(Boolean).join(' · ');
+    ls.tab = p?.tab || ''; });
+  return L;
+};
+function onParts(list) {
+  for (const p of list) for (const q of pendingParts.values()) if (q.id === p.id) { if (q.value && q.value.__del) { const ks = q.field.split('.'), o = getField(p, ks.slice(0, -1).join('.')); if (o) delete o[ks[ks.length - 1]]; } else setField(p, q.field, q.value); }
+  S.parts = list;
+  if (S.view !== 'song' || S.tab === 'General' || !$('secs')) return;
+  const fe = document.activeElement;
+  app.querySelectorAll('.pn').forEach((el) => { const v = getPart(S.tab, el.dataset.s)?.bars?.[el.dataset.b] ?? ''; if (el !== fe && el.value !== v) el.value = v;
+    const rv = !!getPart(S.tab, el.dataset.s)?.review?.[el.dataset.b]; el.parentNode.classList.toggle('rv', rv); });
+  app.querySelectorAll('[data-pf]').forEach((el) => { const se = el.closest('.sec'); const v = getPart(S.tab, se.dataset.s)?.[el.dataset.pf] ?? ''; if (el !== fe && el.value !== v) el.value = v; });
+  paintPartSide();
+}
+
 // ---------- escritura con retraso ----------
 function writeSec(secId, field, value, delay = 450, record = true) {
   const sec = S.secs.find((x) => x.id === secId); if (!sec) return;
@@ -50,7 +114,7 @@ function writeSec(secId, field, value, delay = 450, record = true) {
   setField(sec, field, value);
   const k = secId + '|' + field, p = pending.get(k);
   if (p) clearTimeout(p.timer);
-  const run = () => { pending.delete(k); S.store.updateSection(S.bandId, S.songId, secId, { [field]: value }).catch(failed); touchSong(); };
+  const run = () => { pending.delete(k); S.store.updateSection(S.bandId, S.songId, secId, { [field]: value }).catch(failed); touchSong(); if (field.startsWith('chords.')) markReview(secId, [field.slice(7)]); };
   if (!delay) return run();
   pending.set(k, { value, timer: setTimeout(run, delay) });
 }
@@ -64,7 +128,7 @@ function writeSong(field, value, delay = 450, record = true) {
   if (!delay) return run();
   pending.set(k, { value, timer: setTimeout(run, delay) });
 }
-function flushAll() { for (const [k, p] of pending) { clearTimeout(p.timer); pending.delete(k); const [id, f] = k.split('|'); if (id === 'song') S.store.updateSong(S.bandId, S.songId, { [f]: p.value }).catch(failed); else S.store.updateSection(S.bandId, S.songId, id, { [f]: p.value }).catch(failed); } }
+function flushAll() { flushParts(); for (const [k, p] of pending) { clearTimeout(p.timer); pending.delete(k); const [id, f] = k.split('|'); if (id === 'song') S.store.updateSong(S.bandId, S.songId, { [f]: p.value }).catch(failed); else S.store.updateSection(S.bandId, S.songId, id, { [f]: p.value }).catch(failed); } }
 function touchSong() { if (Date.now() - touchT < 20000) return; touchT = Date.now(); S.store.updateSong(S.bandId, S.songId, { updatedBy: S.user.name, updatedAt: Date.now() }).catch(() => {}); }
 function failed(e) { console.warn(e); toast('No se pudo guardar: revisa tu conexión o permisos'); }
 const getField = (o, f) => f.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
@@ -72,7 +136,7 @@ function setField(o, f, v) { const ks = f.split('.'); let t = o; ks.slice(0, -1)
 function pushUndo(e) { const last = undoStack[undoStack.length - 1]; if (last && last.t === e.t && last.secId === e.secId && last.field === e.field && Date.now() - last.at < 1200) { last.at = Date.now(); return; } e.at = Date.now(); undoStack.push(e); if (undoStack.length > 100) undoStack.shift(); }
 function undo() {
   const e = undoStack.pop(); if (!e) return toast('Nada que deshacer');
-  if (e.t === 'sec') writeSec(e.secId, e.field, e.before ?? '', 0, false); else writeSong(e.field, e.before ?? '', 0, false);
+  if (e.t === 'sec') writeSec(e.secId, e.field, e.before ?? '', 0, false); else if (e.t === 'part') writePart(e.secId, e.field, e.before ?? '', 0, false, e.inst); else writeSong(e.field, e.before ?? '', 0, false);
   renderSong(true);
 }
 
@@ -212,6 +276,7 @@ function openSong(id) {
     closeSong(); S.songId = id; S.secs = []; renderedSig = ''; undoStack.length = 0;
     U.secs = S.store.watchSections(S.bandId, id, onSecs, () => toast('No se pudo abrir la canción'));
     U.pres = S.store.watchPresence(S.bandId, id, (p) => { S.pres = p; paintPresence(); });
+    U.parts = S.store.watchParts(S.bandId, id, onParts, () => toast('No se pudieron leer las partes'));
   }
   S.view = 'song';
   if (!song()) {
@@ -221,7 +286,7 @@ function openSong(id) {
   }
   renderSong(false);
 }
-function closeSong() { if (!S.songId) return; flushAll(); U.secs && U.secs(); U.pres && U.pres(); U.secs = U.pres = null; S.songId = null; S.secs = []; S.pres = []; }
+function closeSong() { if (!S.songId) return; flushAll(); U.secs && U.secs(); U.pres && U.pres(); U.parts && U.parts(); U.secs = U.pres = U.parts = null; S.songId = null; S.secs = []; S.pres = []; S.parts = []; }
 const sigOf = (secs) => secs.map((s) => [s.id, s.order, (s.barIds || []).join(','), s.repeat].join(':')).join('|');
 function onSecs(list) {
   list.sort((a, b) => (a.order || 0) - (b.order || 0));
@@ -233,47 +298,60 @@ function onSecs(list) {
   if (structural || !$('secs')) return renderSong(true);
   const fe = document.activeElement;
   app.querySelectorAll('.ch').forEach((el) => { if (el === fe) return; const s = S.secs.find((x) => x.id === el.dataset.s); const v = s?.chords?.[el.dataset.b] ?? ''; const show = S.nums ? T.toks(v).map((t) => T.showTok(t, song().key)).join(' ') : v; if (el.value !== show) el.value = show; });
+  app.querySelectorAll('.pb .pn').forEach((el) => { const s = S.secs.find((x) => x.id === el.dataset.s); const cg = el.parentNode.querySelector('.cg'); if (cg) cg.textContent = showChord(s?.chords?.[el.dataset.b] ?? '', song().key) || '·'; });
   app.querySelectorAll('.sec').forEach((se) => { const s = S.secs.find((x) => x.id === se.dataset.s); if (!s) return; se.querySelectorAll('[data-f]').forEach((el) => { if (el === fe || el.tagName === 'SELECT') return; const v = s[el.dataset.f] ?? ''; if (el.value !== v) el.value = v; }); });
   forma(); analyze();
 }
 function renderSong(keepFocus) {
   const s = song(); if (!s) return;
-  const fe = keepFocus && document.activeElement, fk = fe && (fe.dataset?.b ? `.ch[data-s="${fe.dataset.s}"][data-b="${fe.dataset.b}"]` : fe.id ? '#' + fe.id : null), pos = fe && fe.selectionStart;
+  const fe = keepFocus && document.activeElement, fk = fe && (fe.dataset?.b ? `.${fe.classList.contains('pn') ? 'pn' : 'ch'}[data-s="${fe.dataset.s}"][data-b="${fe.dataset.b}"]` : fe.id ? '#' + fe.id : null), pos = fe && fe.selectionStart;
   const b = band(), insts = b?.instruments || [];
+  if (S.tab !== 'General' && !insts.includes(S.tab)) S.tab = 'General';
+  const part = S.tab !== 'General';
   shell(`<a class="back" href="#canciones">← Canciones</a>`, `
     <div class="tools">
       <button type="button" id="undo">Deshacer</button><button type="button" id="tdn" title="Bajar medio tono">Tono −½</button><button type="button" id="tup" title="Subir medio tono">Tono +½</button>
-      <button type="button" id="nums" aria-pressed="${S.nums}">Números</button><button type="button" id="copy">Copiar texto</button><button type="button" id="pdf" class="pri">PDF</button>
+      <button type="button" id="nums" aria-pressed="${S.nums}">Números</button><button type="button" id="copy">Copiar texto</button><button type="button" id="pdf" class="pri">PDF${part ? ' de ' + esc(S.tab) : ''}</button>
       <span class="sp"></span><button type="button" id="dels" class="ghost">Borrar canción</button>
     </div>
-    <div class="tabs" role="tablist"><span class="on" role="tab" aria-selected="true">General</span>${insts.map((i) => `<span role="tab" aria-disabled="true" title="Las partes por instrumento llegan en la etapa 2">${esc(i)}</span>`).join('')}</div>
-    <div class="wrap"><section class="sheet" id="sheet">${sheetHTML(s)}</section><aside class="side" id="side"></aside></div>
-    <p class="note">Cada compás es una casilla: escribe acordes separados por espacio. <b>%</b> repite el compás, <b>/</b> es un tiempo, <b>N.C.</b> sin acorde, <b>^</b> calderón, <b>[1.</b> y <b>[2.</b> marcan primer y segundo final, <b>(7/8)</b> cambia el compás.</p>`, false);
+    <div class="tabs" role="tablist">${['General', ...insts].map((t) => `<button type="button" role="tab" data-tab="${esc(t)}" aria-selected="${S.tab === t}" class="${S.tab === t ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>
+    <div class="wrap"><section class="sheet${part ? ' partv' : ''}" id="sheet">${sheetHTML(s)}</section><aside class="side" id="side"></aside></div>
+    <p class="note">${part ? `Parte de ${esc(S.tab)}: escribe en cada compás lo que toca tu instrumento (fill, hits, riff, voicing). Los acordes y la forma vienen del General; si alguien cambia un acorde donde tienes algo escrito, el compás se marca para revisar.` : 'Cada compás es una casilla: escribe acordes separados por espacio. <b>%</b> repite el compás, <b>/</b> es un tiempo, <b>N.C.</b> sin acorde, <b>^</b> calderón, <b>[1.</b> y <b>[2.</b> marcan primer y segundo final, <b>(7/8)</b> cambia el compás.'}</p>`, false);
   renderedSig = sigOf(S.secs);
   bindSong(); renderSide(); forma(); analyze(); paintPresence();
   if (fk) { const el = app.querySelector(fk); if (el) { el.focus(); try { if (pos != null) el.setSelectionRange(pos, pos); } catch (e) {} } }
 }
 function sheetHTML(s) {
+  const part = S.tab !== 'General';
   const keyOpts = T.KEYS.map((k) => `<option value="${k}"${k === s.key ? ' selected' : ''}>${k} · ${esc(T.keyLabel(k))}</option>`).join('');
-  return `<div class="hd"><input id="t" value="${esc(s.title)}" aria-label="Título" placeholder="Título"><input id="ver" value="${esc(s.version)}" aria-label="Versión" placeholder="v1">
+  const head = part
+    ? `<div class="hd"><div><div class="ttl">${esc(s.title)}</div><div class="pt">Parte de ${esc(S.tab)}</div></div><span class="mut">${esc(s.version)}</span>
+       <div class="meta"><span>♩ = ${esc(s.tempo)}</span><span>${esc(s.meter)}</span><span>${esc(s.key)}</span><span>${esc(s.feel)}</span></div></div>`
+    : `<div class="hd"><input id="t" value="${esc(s.title)}" aria-label="Título" placeholder="Título"><input id="ver" value="${esc(s.version)}" aria-label="Versión" placeholder="v1">
     <div class="meta"><label>Tempo ♩ = <input id="tempo" inputmode="numeric" value="${esc(s.tempo)}"></label><label>Compás <input id="meter" value="${esc(s.meter)}"></label>
-    <label>Tono <select id="key">${keyOpts}</select></label><label>Feel <input id="feel" value="${esc(s.feel)}"></label></div></div>
-    <div id="forma"></div><div id="secs">${S.secs.map((x, i) => secHTML(s, x, i, i === S.secs.length - 1)).join('')}</div>
-    <button class="add" type="button" data-a="addsec">+ Agregar sección</button>`;
+    <label>Tono <select id="key">${keyOpts}</select></label><label>Feel <input id="feel" value="${esc(s.feel)}"></label></div></div>`;
+  return `${head}<div id="forma"></div><div id="secs">${S.secs.map((x, i) => (part ? secPartHTML : secHTML)(s, x, i, i === S.secs.length - 1)).join('')}</div>
+    ${part ? '' : '<button class="add" type="button" data-a="addsec">+ Agregar sección</button>'}`;
 }
-function secHTML(s, x, i, isLast) {
-  const L = LET(i), ids = x.barIds || [], rep = +x.repeat || 1;
+function barClasses(x, k, j, segLen, isLast) {
+  const ids = x.barIds || [], rep = +x.repeat || 1, cl = ['bar'];
+  if (k === 0 && rep > 1) cl.push('rs');
+  if (k === ids.length - 1) cl.push(rep > 1 ? 're' : isLast ? 'fin' : 'dbl'); else if (j === segLen - 1) cl.push('rr');
+  return cl;
+}
+function rowsHTML(x, isLast, cell) {
+  const ids = x.barIds || [], rep = +x.repeat || 1;
   let rows = '';
   for (let r = 0; r * 4 < Math.max(ids.length, 1); r++) {
     const seg = ids.slice(r * 4, r * 4 + 4), lastRow = (r + 1) * 4 >= ids.length;
-    rows += '<div class="row">' + seg.map((id, j) => {
-      const k = r * 4 + j, cl = ['bar'];
-      if (k === 0 && rep > 1) cl.push('rs');
-      if (k === ids.length - 1) cl.push(rep > 1 ? 're' : isLast ? 'fin' : 'dbl'); else if (j === seg.length - 1) cl.push('rr');
-      const raw = x.chords?.[id] ?? '', v = S.nums ? T.toks(raw).map((t) => T.showTok(t, s.key)).join(' ') : raw;
-      return `<div class="${cl.join(' ')}"><span class="eb"></span><input class="ch${S.nums ? ' ro' : ''}" data-s="${esc(x.id)}" data-b="${esc(id)}" value="${esc(v)}"${S.nums ? ' readonly' : ''} placeholder="·" aria-label="Sección ${L}, compás ${k + 1}" autocomplete="off" autocapitalize="off" spellcheck="false"></div>`;
-    }).join('') + (lastRow && rep > 1 ? `<span class="x">x${rep}</span>` : '<span></span>') + '</div>';
+    rows += '<div class="row">' + seg.map((id, j) => cell(id, r * 4 + j, barClasses(x, r * 4 + j, j, seg.length, isLast))).join('') + (lastRow && rep > 1 ? `<span class="x">x${rep}</span>` : '<span></span>') + '</div>';
   }
+  return rows;
+}
+const showChord = (raw, key) => (S.nums ? T.toks(raw).map((t) => T.showTok(t, key)).join(' ') : raw);
+function secHTML(s, x, i, isLast) {
+  const L = LET(i), ids = x.barIds || [], rep = +x.repeat || 1;
+  const rows = rowsHTML(x, isLast, (id, k, cl) => `<div class="${cl.join(' ')}"><span class="eb"></span><input class="ch${S.nums ? ' ro' : ''}" data-s="${esc(x.id)}" data-b="${esc(id)}" value="${esc(showChord(x.chords?.[id] ?? '', s.key))}"${S.nums ? ' readonly' : ''} placeholder="·" aria-label="Sección ${L}, compás ${k + 1}" autocomplete="off" autocapitalize="off" spellcheck="false"></div>`);
   const cnt = rep > 1 ? `(${ids.length} x${rep})` : `(${ids.length})`;
   return `<div class="sec" data-s="${esc(x.id)}"><div class="sh"><span class="let">${L}</span>
     <input class="nm" data-f="name" value="${esc(x.name)}" aria-label="Nombre de la sección ${L}"><span class="cnt">${cnt}</span>
@@ -287,23 +365,52 @@ function secHTML(s, x, i, isLast) {
       <input data-f="notes" value="${esc(x.notes)}" placeholder="Notas para toda la banda: hits, cortes, dinámica" aria-label="Notas de la sección">
       <input data-f="nav" value="${esc(x.nav)}" placeholder="Indicación: D.S. al Coda, CUE, calderón…" aria-label="Indicación de navegación"></div></div>`;
 }
+function secPartHTML(s, x, i, isLast) {
+  const L = LET(i), ids = x.barIds || [], rep = +x.repeat || 1, p = getPart(S.tab, x.id);
+  const rows = rowsHTML(x, isLast, (id, k, cl) => { const rv = !!p?.review?.[id]; if (rv) cl.push('rv');
+    return `<div class="${cl.join(' ')} pb"><span class="eb"></span><span class="cg">${esc(showChord(x.chords?.[id] ?? '', s.key)) || '·'}</span><input class="pn" data-s="${esc(x.id)}" data-b="${esc(id)}" value="${esc(p?.bars?.[id] ?? '')}" placeholder="" aria-label="${esc(S.tab)}, sección ${L}, compás ${k + 1}" autocomplete="off" spellcheck="false"><button type="button" class="okb" data-ok="${esc(x.id)}|${esc(id)}" title="El acorde cambió en el General. Toca para marcar como revisado">Revisar ✓</button></div>`; });
+  const ml = x.meter ? x.meter + (x.group ? ' = ' + x.group : '') : '';
+  return `<div class="sec" data-s="${esc(x.id)}"><div class="sh"><span class="let">${L}</span><span class="nmv">${esc(x.name)}</span><span class="cnt">${rep > 1 ? `(${ids.length} x${rep})` : `(${ids.length})`}${ml ? ' · ' + esc(ml) : ''}</span><span class="who" data-who="${esc(x.id)}" hidden></span></div>
+    ${x.notes || x.nav ? `<p class="gn">${esc([x.notes, x.nav].filter(Boolean).join(' · '))}</p>` : ''}
+    <div class="rows">${rows}</div>
+    <div class="sf psf"><input data-pf="notes" value="${esc(p?.notes ?? '')}" placeholder="${esc(PH[S.tab] || 'Notas de ' + S.tab)} en esta sección" aria-label="Notas de ${esc(S.tab)} en la sección ${L}">
+      <textarea data-pf="tab" class="tabx" rows="${Math.max(2, Math.min(8, (p?.tab || '').split('\n').length + 1))}" placeholder="Tab o riff (opcional)" aria-label="Tablatura o riff de la sección ${L}" spellcheck="false">${esc(p?.tab ?? '')}</textarea></div></div>`;
+}
 function forma() { const el = $('forma'); if (el) el.textContent = 'Forma: ' + S.secs.map((x) => x.name || '—').join(' – '); }
 
 function renderSide() {
   const side = $('side'), s = song(); if (!side || !s) return;
   const k = s.key || 'C', p = T.parseKey(k), sc = (p.min ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11]).map((i) => T.nm(p.t + i, k));
-  const pal = T.palette(k, S.sev), progs = T.PROGS[p.min ? 'min' : 'maj'];
-  side.innerHTML = `<div class="box"><h2>Tono: ${esc(k)} (${esc(T.keyLabel(k))})</h2><div class="scale">${esc(sc.join('  '))}</div>
+  const pal = T.palette(k, S.sev), progs = T.PROGS[p.min ? 'min' : 'maj'], part = S.tab !== 'General';
+  const tone = `<div class="box"><h2>Tono: ${esc(k)} (${esc(T.keyLabel(k))})</h2><div class="scale">${esc(sc.join('  '))}</div>
       <p>${p.min ? `Escala menor natural. El V mayor (${esc(T.nm(p.t + 7, k))}7) sale de la menor armónica.` : 'Escala mayor.'}</p>
-      <div class="fn">Acordes del tono · toca uno para ponerlo en el compás activo</div>
+      <div class="fn">Acordes del tono · toca uno para ${part ? 'anotarlo en el compás activo' : 'ponerlo en el compás activo'}</div>
       <div class="chips pal">${pal.map((x) => `<button type="button" data-ins="${esc(x.sym)}"><b>${esc(x.sym)}</b><small>${esc(x.rom)} · ${esc(T.FN[x.f])}</small></button>`).join('')}</div>
-      <label class="chk"><input type="checkbox" id="sev"${S.sev ? ' checked' : ''}> Con séptimas</label></div>
+      <label class="chk"><input type="checkbox" id="sev"${S.sev ? ' checked' : ''}> Con séptimas</label></div>`;
+  if (part) {
+    const chips = PCHIPS[S.tab] || ['ENTRA', 'TACET', 'SOLO', 'UNÍSONO'];
+    side.innerHTML = `<div class="box"><h2>Indicaciones de ${esc(S.tab)}</h2><p>Se agregan al compás activo.</p>
+      <div class="chips dr">${chips.map((c) => `<button type="button" data-pchip="${esc(c)}">${esc(c)}</button>`).join('')}</div></div>
+      <div class="box"><h2>Por revisar</h2><ul id="prv" class="plist"></ul></div>
+      <div class="box"><h2>Sin compás</h2><p>Notas de compases o secciones que se borraron en el General.</p><ul id="orph" class="plist"></ul></div>${tone}`;
+    paintPartSide();
+    return;
+  }
+  side.innerHTML = `${tone}
     <div class="box"><h2>Progresiones</h2><p>Se agregan a la sección activa, llenando primero los compases vacíos.</p>
       <div class="prog">${progs.map((g, i) => `<button type="button" data-prog="${i}">${esc(g[0])}<small>${esc(g[1] ? g[1] + ' · ' : '')}${esc(T.progSyms(g, k).join(' '))}</small></button>`).join('')}</div></div>
     <div class="box"><h2>Indicaciones</h2><p>Se agregan a las notas de la sección activa.</p>
       <div class="chips dr">${T.DRUMS.map((d) => `<button type="button" data-drum="${esc(d)}">${esc(d.trim())}</button>`).join('')}</div></div>
     <div class="box"><h2>Revisión</h2><ul id="rev"></ul></div>
     <div class="box"><h2>Armonía del chart</h2><div class="scroll"><table><thead><tr><th>Acorde</th><th>Grado</th><th>Función</th></tr></thead><tbody id="ana"></tbody></table></div></div>`;
+}
+function paintPartSide() {
+  const prv = $('prv'), orph = $('orph'); if (!prv || !orph) return;
+  const items = [];
+  S.secs.forEach((x, i) => { const p = getPart(S.tab, x.id); (x.barIds || []).forEach((b, j) => { if (p?.review?.[b]) items.push(`<li><button type="button" data-go="${esc(x.id)}|${esc(b)}">${LET(i)} · compás ${j + 1}: el acorde cambió a ${esc(x.chords?.[b] || '—')}</button><button type="button" class="sm" data-ok="${esc(x.id)}|${esc(b)}">Listo</button></li>`); }); });
+  prv.innerHTML = items.length ? items.join('') : '<li class="ok">Nada por revisar.</li>';
+  const o = orphans(S.tab);
+  orph.innerHTML = o.length ? o.map((z) => `<li><span><b>${esc(z.where)}:</b> ${esc(z.v)}</span><button type="button" class="sm" data-orph="${esc(z.p.id)}|${esc(z.bid)}">Borrar</button></li>`).join('') : '<li class="ok">Nada pendiente.</li>';
 }
 function analyze() {
   const s = song(); if (!s || !$('rev')) return;
@@ -335,17 +442,25 @@ function paintPresence() {
   const now = Date.now(), me = S.user?.uid;
   app.querySelectorAll('[data-who]').forEach((el) => {
     const who = S.pres.filter((p) => p.id !== me && p.sec === el.dataset.who && now - (p.at || 0) < 90000);
-    el.hidden = !who.length; el.textContent = who.map((p) => (p.inst || p.name) + ' está editando').join(' · ');
+    el.hidden = !who.length; el.textContent = who.map((p) => (p.inst || p.name) + ' está editando' + (p.tab && p.tab !== 'General' ? ' su parte' : '')).join(' · ');
   });
 }
 function presence(secId) {
   if (!secId || !S.songId) return; const k = secId; if (presT[k] && Date.now() - presT[k] < 15000) return; presT = { [k]: Date.now() };
-  S.store.setPresence(S.bandId, S.songId, S.user.uid, { sec: secId, name: S.user.name, inst: myInst() }).catch(() => {});
+  S.store.setPresence(S.bandId, S.songId, S.user.uid, { sec: secId, name: S.user.name, inst: myInst(), tab: S.tab }).catch(() => {});
 }
 
 // ---------- acciones de la canción ----------
+function insertPartText(txt) {
+  const x = S.secs.find((z) => z.id === S.act.s) || S.secs[0]; if (!x) return;
+  const id = (x.barIds || []).includes(S.act.b) ? S.act.b : x.barIds[0]; if (!id) return;
+  const v = (getPart(S.tab, x.id)?.bars?.[id] || '').trim(), nv = v ? v + ' ' + txt : txt;
+  writePart(x.id, 'bars.' + id, nv, 0);
+  const el = app.querySelector(`.pn[data-s="${x.id}"][data-b="${id}"]`); if (el) { el.value = nv; el.focus(); }
+}
 const secById = (id) => S.secs.find((x) => x.id === id);
 function insertChord(sym) {
+  if (S.tab !== 'General') return insertPartText(sym);
   if (S.nums) return toast('Quita la vista de números para editar');
   const x = secById(S.act.s) || S.secs[0]; if (!x) return;
   const id = (x.barIds || []).includes(S.act.b) ? S.act.b : x.barIds[0]; if (!id) return;
@@ -366,12 +481,13 @@ function insertProg(i) {
   });
   if (add.length) patch.barIds = { __union: add };
   S.store.updateSection(S.bandId, S.songId, x.id, patch).catch(failed); touchSong();
+  markReview(x.id, Object.keys(patch).filter((k2) => k2.startsWith('chords.')).map((k2) => k2.slice(7)));
   renderSong(false);
 }
 function transpose(n) {
   const s = song(), p = T.parseKey(s.key), nk = T.KEYS.find((k) => { const q = T.parseKey(k); return q.min === p.min && q.t === (p.t + n + 12) % 12; }) || s.key;
   flushAll();
-  S.secs.forEach((x) => { const ch = {}; Object.entries(x.chords || {}).forEach(([id, v]) => (ch[id] = T.toks(v).map((t) => T.trTok(t, n, nk)).join(' '))); x.chords = ch; S.store.updateSection(S.bandId, S.songId, x.id, { chords: ch }).catch(failed); });
+  S.secs.forEach((x) => { const ch = {}; Object.entries(x.chords || {}).forEach(([id, v]) => (ch[id] = T.toks(v).map((t) => T.trTok(t, n, nk)).join(' '))); x.chords = ch; S.store.updateSection(S.bandId, S.songId, x.id, { chords: ch }).catch(failed); markReview(x.id, x.barIds || []); });
   writeSong('key', nk, 0, false); undoStack.length = 0;
   renderSong(false); toast('Transpuesto a ' + nk);
 }
@@ -383,38 +499,60 @@ async function secOp(a, id, btn) {
   else if (a === 'rmbar') { if (x.barIds.length < 2) return; const rid = x.barIds.pop(); if (x.chords) delete x.chords[rid]; up(x.id, { barIds: x.barIds.slice(), ['chords.' + rid]: { __del: 1 } }); renderSong(false); }
   else if (a === 'up' && i > 0) { const o = S.secs[i - 1]; const t = x.order; x.order = o.order; o.order = t; up(x.id, { order: x.order }); up(o.id, { order: o.order }); S.secs.sort((p, q) => p.order - q.order); renderSong(false); }
   else if (a === 'down' && i < S.secs.length - 1) { const o = S.secs[i + 1]; const t = x.order; x.order = o.order; o.order = t; up(x.id, { order: x.order }); up(o.id, { order: o.order }); S.secs.sort((p, q) => p.order - q.order); renderSong(false); }
-  else if (a === 'sdup') { const d = secData(nextOrder(i), x.name, (x.barIds || []).map((b) => x.chords?.[b] ?? ''), { repeat: x.repeat || 1, meter: x.meter || '', group: x.group || '', nav: x.nav || '', notes: x.notes || '' }); S.store.addSection(S.bandId, S.songId, d).catch(failed); }
+  else if (a === 'sdup') {
+    const d = secData(nextOrder(i), x.name, (x.barIds || []).map((b) => x.chords?.[b] ?? ''), { repeat: x.repeat || 1, meter: x.meter || '', group: x.group || '', nav: x.nav || '', notes: x.notes || '' });
+    try {
+      const nid = await S.store.addSection(S.bandId, S.songId, d);
+      const ps = S.parts.filter((p) => p.sec === x.id);
+      ps.forEach((p) => { const patch = { inst: p.inst, sec: nid, notes: p.notes || '', tab: p.tab || '' };
+        (x.barIds || []).forEach((b, k) => { if ((p.bars?.[b] || '').trim()) patch['bars.' + d.barIds[k]] = p.bars[b]; });
+        S.store.updatePart(S.bandId, S.songId, partId(p.inst, nid), patch).catch(failed); });
+      if (ps.length) toast('Dupliqué la sección con las notas de cada parte');
+    } catch (e) { failed(e); }
+  }
   else if (a === 'sdel') { if (!btn.dataset.sure) { btn.dataset.sure = 1; btn.textContent = '¿Seguro?'; setTimeout(() => { if (btn.isConnected) { delete btn.dataset.sure; btn.textContent = 'Borrar'; } }, 3000); return; } S.store.deleteSection(S.bandId, S.songId, x.id).catch(failed); }
 }
 function bindSong() {
-  const s = song();
+  const s = song(), part = S.tab !== 'General';
   $('undo').onclick = undo; $('tdn').onclick = () => transpose(-1); $('tup').onclick = () => transpose(1);
-  $('nums').onclick = () => { S.nums = !S.nums; setNums(S.nums); renderSong(false); toast(S.nums ? 'Vista de números: solo lectura' : 'Vista de acordes'); };
-  $('copy').onclick = () => { const txt = toText(legacy()); const show = () => { $('ovh').textContent = 'Copia el texto del chart'; $('ovt').value = txt; $('ovt').readOnly = true; $('ovgo').hidden = true; $('ov').hidden = false; $('ovt').select(); }; try { navigator.clipboard.writeText(txt).then(() => toast('Texto copiado'), show); } catch (e) { show(); } };
-  $('pdf').onclick = () => { if (!window.jspdf) return toast('No cargó el generador de PDF; revisa tu conexión'); try { const blob = makePdf(legacy()); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = (s.title || 'chart').replace(/[\\/:*?"<>|]+/g, '').trim() + '.pdf'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); } catch (e) { console.warn(e); toast('No se pudo armar el PDF'); } };
+  $('nums').onclick = () => { S.nums = !S.nums; setNums(S.nums); renderSong(false); toast(S.nums ? 'Vista de números' : 'Vista de acordes'); };
+  app.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { flushAll(); S.tab = b.dataset.tab; S.act = { s: null, b: null }; renderSong(false); }));
+  const chart = () => (part ? legacyPart(S.tab) : legacy());
+  $('copy').onclick = () => { const txt = toText(chart()); const show = () => { $('ovh').textContent = 'Copia el texto del chart'; $('ovt').value = txt; $('ovt').readOnly = true; $('ovgo').hidden = true; $('ov').hidden = false; $('ovt').select(); }; try { navigator.clipboard.writeText(txt).then(() => toast('Texto copiado'), show); } catch (e) { show(); } };
+  $('pdf').onclick = () => { if (!window.jspdf) return toast('No cargó el generador de PDF; revisa tu conexión'); try { const c = chart(), blob = makePdf(c); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = (c.title || 'chart').replace(/[\\/:*?"<>|]+/g, '').trim() + '.pdf'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); } catch (e) { console.warn(e); toast('No se pudo armar el PDF'); } };
   $('dels').onclick = (e) => { const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = '¿Borrar para toda la banda?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Borrar canción'; } }, 3500); return; } const id = S.songId; location.hash = 'canciones'; S.store.deleteSong(S.bandId, id).then(() => toast('Canción borrada')).catch(failed); };
   const map = { t: 'title', ver: 'version', tempo: 'tempo', meter: 'meter', feel: 'feel' };
   const sheet = $('sheet');
   sheet.addEventListener('input', (e) => {
-    const t = e.target;
+    const t = e.target, se = t.closest('.sec');
+    if (t.classList.contains('pn')) { writePart(t.dataset.s, 'bars.' + t.dataset.b, t.value); return; }
+    if (t.dataset.pf && se) { writePart(se.dataset.s, t.dataset.pf, t.value); if (t.tagName === 'TEXTAREA') t.rows = Math.max(2, Math.min(8, t.value.split('\n').length + 1)); return; }
     if (t.classList.contains('ch')) { if (S.nums) return; writeSec(t.dataset.s, 'chords.' + t.dataset.b, t.value); anLater(); return; }
-    const se = t.closest('.sec');
     if (se && t.dataset.f) { if (t.dataset.f === 'repeat') { const x = secById(se.dataset.s); x.repeat = +t.value; S.store.updateSection(S.bandId, S.songId, x.id, { repeat: x.repeat }).catch(failed); renderSong(false); return; }
       writeSec(se.dataset.s, t.dataset.f, t.value); if (t.dataset.f === 'name') forma(); if (t.dataset.f === 'meter' || t.dataset.f === 'group') anLater(); return; }
     if (t.id === 'key') { writeSong('key', t.value, 0); renderSide(); if (S.nums) renderSong(false); else analyze(); return; }
     if (map[t.id]) { writeSong(map[t.id], t.value); if (t.id === 'meter') anLater(); }
   });
-  sheet.addEventListener('focusin', (e) => { const t = e.target, se = t.closest('.sec'); if (t.classList.contains('ch')) S.act = { s: t.dataset.s, b: t.dataset.b }; else if (se) S.act = { s: se.dataset.s, b: S.act.s === se.dataset.s ? S.act.b : null }; if (se) presence(se.dataset.s); });
-  sheet.addEventListener('focusout', (e) => { const t = e.target; for (const [k, p] of pending) { if ((t.dataset.b && k.endsWith('chords.' + t.dataset.b)) || (t.dataset.f && k.endsWith('|' + t.dataset.f)) || (map[t.id] && k === 'song|' + map[t.id])) { clearTimeout(p.timer); pending.delete(k); const [id, f] = k.split('|'); (id === 'song' ? S.store.updateSong(S.bandId, S.songId, { [f]: p.value }) : S.store.updateSection(S.bandId, S.songId, id, { [f]: p.value })).catch(failed); } } });
-  sheet.addEventListener('keydown', (e) => { const t = e.target; if (!t.classList.contains('ch') || e.key !== 'Enter') return; e.preventDefault(); const all = [...app.querySelectorAll('.ch')], k = all.indexOf(t); if (all[k + 1]) all[k + 1].focus(); });
+  sheet.addEventListener('focusin', (e) => { const t = e.target, se = t.closest('.sec'); if (t.dataset.b) S.act = { s: t.dataset.s, b: t.dataset.b }; else if (se) S.act = { s: se.dataset.s, b: S.act.s === se.dataset.s ? S.act.b : null }; if (se) presence(se.dataset.s); });
+  sheet.addEventListener('focusout', (e) => { const t = e.target;
+    if (t.classList.contains('pn') || t.dataset.pf) { const se = t.closest('.sec'); flushParts((q) => q.secId === se?.dataset.s); return; }
+    for (const [k, p] of pending) { if ((t.dataset.b && k.endsWith('chords.' + t.dataset.b)) || (t.dataset.f && k.endsWith('|' + t.dataset.f)) || (map[t.id] && k === 'song|' + map[t.id])) { clearTimeout(p.timer); pending.delete(k); const [id, f] = k.split('|'); (id === 'song' ? S.store.updateSong(S.bandId, S.songId, { [f]: p.value }) : S.store.updateSection(S.bandId, S.songId, id, { [f]: p.value })).catch(failed); if (id !== 'song' && f.startsWith('chords.')) markReview(id, [f.slice(7)]); } } });
+  sheet.addEventListener('keydown', (e) => { const t = e.target; if (!(t.classList.contains('ch') || t.classList.contains('pn')) || e.key !== 'Enter') return; e.preventDefault(); const all = [...app.querySelectorAll('.ch,.pn')], k = all.indexOf(t); if (all[k + 1]) all[k + 1].focus(); });
+  const okBar = (v) => { const [sid, bid] = v.split('|'); writePart(sid, 'review.' + bid, { __del: 1 }, 0, false); const el = app.querySelector(`.pn[data-s="${sid}"][data-b="${bid}"]`); if (el) el.parentNode.classList.remove('rv'); paintPartSide(); };
   sheet.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a;
+    if (b.dataset.ok) return okBar(b.dataset.ok);
     if (a === 'addsec') { const o = (S.secs[S.secs.length - 1]?.order || 0) + 1000; S.store.addSection(S.bandId, S.songId, secData(o, 'Sección', 4)).catch(failed); return; }
     const se = b.closest('.sec'); if (se && a) { S.act.s = se.dataset.s; secOp(a, se.dataset.s, b); } });
   $('side').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.ins) return insertChord(b.dataset.ins);
+    if (b.dataset.pchip) return insertPartText(b.dataset.pchip);
+    if (b.dataset.ok) return okBar(b.dataset.ok);
+    if (b.dataset.orph) { const [pid, bid] = b.dataset.orph.split('|'); const p = S.parts.find((z) => z.id === pid); if (!p) return;
+      const patch = { inst: p.inst, sec: p.sec }; if (bid) { patch['bars.' + bid] = { __del: 1 }; patch['review.' + bid] = { __del: 1 }; if (p.bars) delete p.bars[bid]; } else { patch.notes = ''; patch.tab = ''; p.notes = ''; p.tab = ''; }
+      S.store.updatePart(S.bandId, S.songId, pid, patch).catch(failed); paintPartSide(); return; }
     if (b.dataset.prog) return insertProg(+b.dataset.prog);
     if (b.dataset.drum) { const x = secById(S.act.s) || S.secs[0]; if (!x) return; const nv = (x.notes ? x.notes.trim().replace(/[.,]$/, '') + '. ' : '') + b.dataset.drum; writeSec(x.id, 'notes', nv, 0); const el = app.querySelector(`.sec[data-s="${x.id}"] [data-f=notes]`); if (el) { el.value = nv; el.focus(); } return; }
-    if (b.dataset.go) { const [sid, bid] = b.dataset.go.split('|'); const el = bid ? app.querySelector(`.ch[data-s="${sid}"][data-b="${bid}"]`) : app.querySelector(`.sec[data-s="${sid}"] .nm`); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } } });
+    if (b.dataset.go) { const [sid, bid] = b.dataset.go.split('|'); const el = bid ? app.querySelector(`.${part ? 'pn' : 'ch'}[data-s="${sid}"][data-b="${bid}"]`) : app.querySelector(`.sec[data-s="${sid}"] .nm`); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } } });
   $('side').addEventListener('change', (e) => { if (e.target.id === 'sev') { S.sev = e.target.checked; renderSide(); analyze(); } });
 }
 

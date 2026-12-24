@@ -4,7 +4,9 @@ Charts musicales de la banda, editados entre todos desde el celular. Cada canci�
 
 **Etapa 1 (esta versión):** login con Google, banda con invitaciones por link, chart general compartido en tiempo real, ayuda de armonía (acordes del tono, grados, progresiones, transponer, vista de números), revisión de tiempos, PDF y copiar como texto, importar charts de Charts de la banda, y funciona sin señal.
 
-**Siguientes etapas:** partes por instrumento ligadas al general, modo escenario y setlists, historial de versiones.
+**Etapa 2:** partes por instrumento. Cada canción tiene una pestaña por instrumento de la banda (General, Batería, Guitarra, Bajo, Voz, Teclados y los que agreguen). En cada parte se escribe lo de ese instrumento en cada compás (fill, hits, riff, voicing), notas por sección y una tablatura opcional. Las notas van ligadas al compás del General: si se mueve, se mueven con él; si un acorde cambia, el compás se marca para revisar; si se borra, la nota pasa a "Sin compás". El PDF y el texto salen por parte.
+
+**Siguientes etapas:** modo escenario y setlists, historial de versiones.
 
 ## Cómo se escribe un compás
 

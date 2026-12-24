@@ -15,13 +15,14 @@ function toText(c){
     out.push(`[${L}] ${(s.name||'').toUpperCase()} ${count(s)}${ml?' — '+ml:''}${s.drums?'   '+s.drums:''}`);
     for(let r=0;r*4<s.bars.length;r++){
       const seg=s.bars.slice(r*4,r*4+4),lastRow=(r+1)*4>=s.bars.length;
-      let line=(r===0&&s.repeat>1?'|: ':'| ')+seg.map(b=>(endOf(b)+barShow(c,b)).padEnd(7)).join(' | ');
+      let line=(r===0&&s.repeat>1?'|: ':'| ')+seg.map((b,j)=>{const sub=s.subs&&s.subs[r*4+j];return (endOf(b)+barShow(c,b)+(sub?' «'+sub+'»':'')).padEnd(7)}).join(' | ');
       line+=lastRow?(s.repeat>1?' :|  x'+s.repeat:i===last?' |]':' ||'):' |';
       out.push(line);
     }
     if(s.bass)out.push('   Bajo/guitarra: '+s.bass);
     if(s.notes)out.push('   Notas: '+s.notes);
     if(s.nav)out.push('   '+s.nav);
+    if(s.tab)String(s.tab).split('\n').forEach(l=>out.push('   '+l));
     out.push('');
   });
   return out.join('\n');
@@ -30,7 +31,7 @@ function toText(c){
 // ---------- PDF ----------
 const lat=s=>String(s??'').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g,m=>'('+[...m].map(ch=>SUP.indexOf(ch)).join('')+')').replace(/[–—]/g,'-').replace(/♩/g,'').replace(/[^\x00-\xFF]/g,'');
 function makePdf(c){
-  const {jsPDF}=window.jspdf,d=new jsPDF({unit:'pt',format:'letter'}),W=612,H=792,M=42,cw=(W-2*M-24)/4,rh=32;
+  const {jsPDF}=window.jspdf,d=new jsPDF({unit:'pt',format:'letter'}),W=612,H=792,M=42,cw=(W-2*M-24)/4;const hasSubs=c.sections.some(s=>s.subs&&s.subs.some(Boolean)),rh=hasSubs?44:32;
   let y=M+16;
   const para=(txt,sty,sz)=>{d.setFont('helvetica',sty);d.setFontSize(sz);const l=d.splitTextToSize(lat(txt),W-2*M);d.text(l,M,y+4);y+=l.length*(sz+3)+1};
   d.setFont('helvetica','bold');d.setFontSize(24);d.text(lat(c.title),M,y);
@@ -40,7 +41,7 @@ function makePdf(c){
   d.setLineWidth(1.2);d.line(M,y,W-M,y);y+=18;
   const last=c.sections.length-1;
   c.sections.forEach((s,i)=>{
-    const rows=Math.max(1,Math.ceil(s.bars.length/4)),notes=(s.drums?1:0)+(s.bass?1:0)+(s.nav?1:0);
+    const rows=Math.max(1,Math.ceil(s.bars.length/4)),notes=(s.drums?1:0)+(s.bass?1:0)+(s.nav?1:0)+(s.notes?1:0)+(s.tab?String(s.tab).split('\n').length:0);
     if(y+22+rows*(rh+4)+notes*12>H-M+6){d.addPage();y=M+10}
     const L=String.fromCharCode(65+(i%26));
     d.setFillColor(204,36,24);d.rect(M,y-12,18,17,'F');d.setTextColor(255,255,255);d.setFont('helvetica','bold');d.setFontSize(12);d.text(L,M+9,y+1,{align:'center'});
@@ -59,7 +60,9 @@ function makePdf(c){
         const e=toks(b).map(tok).find(z=>z.k==='end');
         if(e){d.setLineWidth(.8);d.line(x+3,top+2,x+cw*.6,top+2);d.line(x+3,top+2,x+3,top+8);d.setFont('helvetica','bold');d.setFontSize(8);d.text(e.n+'.',x+6,top+10)}
         let fs=15;const t=lat(barShow(c,b));d.setFont('helvetica','bold');d.setFontSize(fs);while(d.getTextWidth(t)>cw-18&&fs>8){fs--;d.setFontSize(fs)}
-        d.text(t,x+(r===0&&j===0&&s.repeat>1?14:8),top+rh-11);
+        const tx=x+(r===0&&j===0&&s.repeat>1?14:8),sub=s.subs&&s.subs[r*4+j];
+        d.text(t,tx,hasSubs?top+19:top+rh-11);
+        if(sub){let fz=9.5;const st=lat(sub);d.setFont('helvetica','bolditalic');d.setFontSize(fz);while(d.getTextWidth(st)>cw-14&&fz>6){fz-=.5;d.setFontSize(fz)}d.setTextColor(170,30,20);d.text(st,tx,top+rh-8);d.setTextColor(20,20,20)}
       });
       const xr=M+seg.length*cw;
       if(lastRow){
@@ -71,6 +74,7 @@ function makePdf(c){
     }
     if(s.bass)para('Bajo/guitarra: '+s.bass,'normal',9);
     if(s.notes)para('Notas: '+s.notes,'bold',9);
+    if(s.tab){d.setFont('courier','normal');d.setFontSize(8.5);String(s.tab).split('\n').forEach(l=>{d.text(lat(l),M,y+6);y+=10});y+=2}
     y+=18;
   });
   return d.output('blob');
@@ -98,7 +102,7 @@ export function parseText(txt){
       c.sections.push(s);continue}
     if(l.startsWith('|')&&s){
       const inner=l.replace(/^\|:?/,'').replace(/(:?\|\]?|\|\|)\s*(x\d+)?\s*$/,'');
-      inner.split('|').map(x=>x.trim()).forEach(b=>{if(b!=='')s.bars.push(b.replace(/^\[(\d)\.\s*/,'[$1. '))});
+      inner.split('|').map(x=>x.replace(/«[^»]*»/g,'').trim()).forEach(b=>{if(b!=='')s.bars.push(b.replace(/^\[(\d)\.\s*/,'[$1. '))});
       continue}
     if(s){const n=l.replace(/^(Bajo\/guitarra|Notas):\s*/i,'');s.notes=s.notes?s.notes+'. '+n:n}
   }
