@@ -102,7 +102,7 @@ function onParts(list) {
   S.parts = list;
   if (S.view !== 'song' || S.tab === 'General' || !$('secs')) return;
   const fe = document.activeElement;
-  app.querySelectorAll('.pn').forEach((el) => { const v = getPart(S.tab, el.dataset.s)?.bars?.[el.dataset.b] ?? ''; if (el !== fe && el.value !== v) el.value = v;
+  app.querySelectorAll('.pn').forEach((el) => { const v = getPart(S.tab, el.dataset.s)?.bars?.[el.dataset.b] ?? ''; if (el !== fe && el.value !== v) { el.value = v; fitPn(el); }
     const rv = !!getPart(S.tab, el.dataset.s)?.review?.[el.dataset.b]; el.parentNode.classList.toggle('rv', rv); });
   app.querySelectorAll('[data-pf]').forEach((el) => { const se = el.closest('.sec'); const v = getPart(S.tab, se.dataset.s)?.[el.dataset.pf] ?? ''; if (el !== fe && el.value !== v) el.value = v; });
   paintPartSide();
@@ -320,7 +320,7 @@ function renderSong(keepFocus) {
     <div class="wrap"><section class="sheet${part ? ' partv' : ''}" id="sheet">${sheetHTML(s)}</section><aside class="side" id="side"></aside></div>
     <p class="note">${part ? `Parte de ${esc(S.tab)}: escribe en cada compás lo que toca tu instrumento (fill, hits, riff, voicing). Los acordes y la forma vienen del General; si alguien cambia un acorde donde tienes algo escrito, el compás se marca para revisar.` : 'Cada compás es una casilla: escribe acordes separados por espacio. <b>%</b> repite el compás, <b>/</b> es un tiempo, <b>N.C.</b> sin acorde, <b>^</b> calderón, <b>[1.</b> y <b>[2.</b> marcan primer y segundo final, <b>(7/8)</b> cambia el compás.'}</p>`, false);
   renderedSig = sigOf(S.secs);
-  bindSong(); renderSide(); forma(); analyze(); paintPresence(); paintHelper();
+  bindSong(); renderSide(); forma(); analyze(); paintPresence(); paintHelper(); app.querySelectorAll('.pn').forEach(fitPn);
   if (fk) { const el = app.querySelector(fk); if (el) { el.focus(); try { if (pos != null) el.setSelectionRange(pos, pos); } catch (e) {} } }
 }
 function sheetHTML(s) {
@@ -374,7 +374,7 @@ function secHTML(s, x, i, isLast) {
 function secPartHTML(s, x, i, isLast) {
   const L = LET(i), ids = x.barIds || [], rep = +x.repeat || 1, p = getPart(S.tab, x.id);
   const rows = rowsHTML(x, isLast, (id, k, cl) => { const rv = !!p?.review?.[id]; if (rv) cl.push('rv');
-    return `<div class="${cl.join(' ')} pb"><span class="eb"></span><span class="cg">${esc(showChord(x.chords?.[id] ?? '', s.key)) || '·'}</span><input class="pn" data-s="${esc(x.id)}" data-b="${esc(id)}" value="${esc(p?.bars?.[id] ?? '')}" placeholder="" aria-label="${esc(S.tab)}, sección ${L}, compás ${k + 1}" autocomplete="off" spellcheck="false"><button type="button" class="okb" data-ok="${esc(x.id)}|${esc(id)}" title="El acorde cambió en el General. Toca para marcar como revisado">Revisar ✓</button></div>`; });
+    return `<div class="${cl.join(' ')} pb"><span class="eb"></span><span class="cg">${esc(showChord(x.chords?.[id] ?? '', s.key)) || '·'}</span><textarea class="pn" rows="1" data-s="${esc(x.id)}" data-b="${esc(id)}" placeholder="" aria-label="${esc(S.tab)}, sección ${L}, compás ${k + 1}" autocomplete="off" spellcheck="false">${esc(p?.bars?.[id] ?? '')}</textarea><button type="button" class="okb" data-ok="${esc(x.id)}|${esc(id)}" title="El acorde cambió en el General. Toca para marcar como revisado">Revisar ✓</button></div>`; });
   const ml = x.meter ? x.meter + (x.group ? ' = ' + x.group : '') : '';
   return `<div class="sec" data-s="${esc(x.id)}"><div class="sh"><span class="let">${L}</span><span class="nmv">${esc(x.name)}</span><span class="cnt">${esc(count({ bars: ids, repeat: rep, repFrom: x.repFrom, repTo: x.repTo }))}${ml ? ' · ' + esc(ml) : ''}</span><span class="who" data-who="${esc(x.id)}" hidden></span></div>
     ${x.notes || x.nav ? `<p class="gn">${esc([x.notes, x.nav].filter(Boolean).join(' · '))}</p>` : ''}
@@ -410,6 +410,9 @@ function renderSide() {
     <div class="box"><h2>Revisión</h2><ul id="rev"></ul></div>
     <div class="box"><h2>Armonía del chart</h2><div class="scroll"><table><thead><tr><th>Acorde</th><th>Grado</th><th>Función</th></tr></thead><tbody id="ana"></tbody></table></div></div>`;
 }
+// Las casillas de la parte crecen hacia abajo cuando el texto no cabe en una línea.
+function fitPn(el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; }
+
 function paintPartSide() {
   const prv = $('prv'), orph = $('orph'); if (!prv || !orph) return;
   const items = [];
@@ -520,7 +523,7 @@ function insertPartText(txt) {
   const id = (x.barIds || []).includes(S.act.b) ? S.act.b : x.barIds[0]; if (!id) return;
   const v = (getPart(S.tab, x.id)?.bars?.[id] || '').trim(), nv = v ? v + ' ' + txt : txt;
   writePart(x.id, 'bars.' + id, nv, 0);
-  const el = app.querySelector(`.pn[data-s="${x.id}"][data-b="${id}"]`); if (el) { el.value = nv; el.focus(); }
+  const el = app.querySelector(`.pn[data-s="${x.id}"][data-b="${id}"]`); if (el) { el.value = nv; fitPn(el); el.focus(); }
 }
 const secById = (id) => S.secs.find((x) => x.id === id);
 function insertChord(sym) {
@@ -589,7 +592,7 @@ function bindSong() {
   const sheet = $('sheet');
   sheet.addEventListener('input', (e) => {
     const t = e.target, se = t.closest('.sec');
-    if (t.classList.contains('pn')) { writePart(t.dataset.s, 'bars.' + t.dataset.b, t.value); return; }
+    if (t.classList.contains('pn')) { fitPn(t); writePart(t.dataset.s, 'bars.' + t.dataset.b, t.value); return; }
     if (t.dataset.pf && se) { writePart(se.dataset.s, t.dataset.pf, t.value); if (t.tagName === 'TEXTAREA') t.rows = Math.max(2, Math.min(8, t.value.split('\n').length + 1)); return; }
     if (t.classList.contains('ch')) { if (S.nums) return; writeSec(t.dataset.s, 'chords.' + t.dataset.b, t.value); anLater(); return; }
     if (se && t.dataset.f) { if (t.dataset.f === 'repeat') { const x = secById(se.dataset.s); x.repeat = +t.value; S.store.updateSection(S.bandId, S.songId, x.id, { repeat: x.repeat }).catch(failed); renderSong(false); return; }

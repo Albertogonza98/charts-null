@@ -120,10 +120,10 @@ const SHAPES = [['', [0, 4, 7]], ['m', [0, 3, 7]], ['7', [0, 4, 7, 10]], ['maj7'
   ['sus4', [0, 5, 7]], ['sus2', [0, 2, 7]], ['5', [0, 7]], ['dim', [0, 3, 6]], ['aug', [0, 4, 8]], ['6', [0, 4, 7, 9]],
   ['m6', [0, 3, 7, 9]], ['m7b5', [0, 3, 6, 10]], ['dim7', [0, 3, 6, 9]], ['add9', [0, 2, 4, 7]], ['madd9', [0, 2, 3, 7]],
   ['9', [0, 2, 4, 7, 10]], ['maj9', [0, 2, 4, 7, 11]], ['m9', [0, 2, 3, 7, 10]], ['7sus4', [0, 5, 7, 10]], ['mMaj7', [0, 3, 7, 11]],
-  ['', [0, 4]], ['m', [0, 3]], ['7', [0, 4, 10]], ['maj7', [0, 4, 11]], ['m7', [0, 3, 10]]];
+  ['7', [0, 4, 10]], ['maj7', [0, 4, 11]], ['m7', [0, 3, 10]]];
 export function nameNotes(pcsIn, bass, key) {
   const pcs = [...new Set(pcsIn)];
-  if (pcs.length < 2) return null;
+  if (pcs.length < 2 || (pcs.length === 2 && (pcs[1] - pcs[0] + 12) % 12 !== 7 && (pcs[0] - pcs[1] + 12) % 12 !== 7)) return null; // 2 notas: solo quinta (power chord)
   const roots = bass != null ? [bass, ...pcs.filter((p) => p !== bass)] : pcs;
   for (const [q, ivs] of SHAPES) {
     if (ivs.length !== pcs.length) continue;

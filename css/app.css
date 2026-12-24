@@ -212,3 +212,7 @@ body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador
 .pno .wk.hit{fill:#fbfbfb;stroke:#222;stroke-width:1}
 .pno .bk.hit{fill:#1a1a1a}
 .pno .scb{fill:#cfcfcf}
+
+/* Casillas de parte: el texto se acomoda en varias líneas; la marca de repetición va dentro del compás */
+.pn{resize:none;overflow:hidden;line-height:1.25;display:block;white-space:pre-wrap;word-break:break-word}
+.pb .xr{transform:none;right:12px;top:2px;background:none;font-size:12px}
