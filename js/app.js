@@ -588,5 +588,10 @@ setInterval(paintPresence, 30000);
       if (first || S.view === 'noband' || S.view === 'band' || S.view === 'load') { first = false; route(); }
     }, (e) => { console.warn(e); toast('No se pudo leer tu banda'); });
   });
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    // Cuando llega una versión nueva de la app, recarga una vez para usarla.
+    const had = !!navigator.serviceWorker.controller; let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!had || reloaded) return; reloaded = true; flushAll(); location.reload(); });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
+  }
 })();
