@@ -636,7 +636,8 @@ setInterval(paintPresence, 30000);
 
 (async function start() {
   const q = new URLSearchParams(location.search); S.joinCode = q.get('unirse');
-  try { S.store = await makeStore(CONFIG); } catch (e) { app.innerHTML = '<div class="login"><div class="logo">Charts <b>Null</b></div><p>No se pudo conectar. Revisa tu internet y vuelve a abrir la app.</p></div>'; return; }
+  // ?prueba abre la app en modo de prueba (sin cuenta, guarda solo en ese navegador) para revisar cambios.
+  try { S.store = await makeStore(q.has('prueba') ? null : CONFIG); } catch (e) { app.innerHTML = '<div class="login"><div class="logo">Charts <b>Null</b></div><p>No se pudo conectar. Revisa tu internet y vuelve a abrir la app.</p></div>'; return; }
   if (S.store.mode === 'local') document.body.classList.add('local');
   S.store.onUser((u) => {
     S.user = u; U.bands && U.bands(); U.bands = null;
