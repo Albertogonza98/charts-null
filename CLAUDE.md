@@ -12,7 +12,7 @@ There is no build and no linter. The files in the repo are what gets served. Tes
 
 - Tests: `cd tests && npm install`, then `npm test` (both suites), or one at a time:
   - `npm run test:paths`: pure Node, covers the dotted-path helpers and `cleanSec` in `js/store.js`.
-  - `npm run test:rules`: runs `rules.test.mjs` against `../firestore.rules` in the Firestore emulator (needs Java; fetches `firebase-tools` through `npx`). Each case states ALLOW or DENY; add a case there before changing a rule.
+  - `npm run test:rules`: runs `rules.test.mjs` against `../firestore.rules` in the Firestore emulator (needs Java 25 or newer, the minimum for the pinned `firebase-tools` 16.0.1, which is fetched through `npx`). Each case states ALLOW or DENY; add a case there before changing a rule.
 
 - Run locally: `python3 -m http.server 8765 --bind 127.0.0.1`, then open `http://127.0.0.1:8765/?prueba`.
   - `?prueba` forces the local store (localStorage, no account). Without it the app talks to the production Firebase project in `js/firebase-config.js`, and Google sign-in only works from domains authorized in the Firebase console.
@@ -24,7 +24,8 @@ There is no build and no linter. The files in the repo are what gets served. Tes
 
 ## Deploy
 
-- GitHub Pages serves `main` from the repo root (`.nojekyll` present). A push to `main` is a production deploy.
+- `.github/workflows/pages.yml` runs on every push to `main`: job `pruebas` (syntax check, every file in the `sw.js` SHELL list exists, `npm test` in `tests/`), then job `publicar`, which publishes to GitHub Pages only if `pruebas` passed. Pull requests run `pruebas` only. `tests/`, `.github/`, `CLAUDE.md`, `README.md` and `firestore.rules` are left out of the published site; any other new file at the repo root is published.
+- The gate only holds while the repo's Pages source is "GitHub Actions" (Settings > Pages, needs admin). While it is set to a branch, Pages publishes every push to `main` whatever the tests say. Check with `gh api repos/Albertogonza98/charts-null/pages -q .build_type`: `legacy` means branch publishing, so no gate.
 - `firestore.rules` is not deployed from the repo (no `firebase.json`, no CLI setup). It is pasted by hand into the Firebase console. A change to the rules file has no effect until someone publishes it there, so a code change that depends on a new rule breaks production if it is pushed first.
 - `sw.js`: every commit so far bumps `const V = 'charts-null-vN'`. Any new file the app needs offline must also be added to the `SHELL` list. Same-origin requests are network-first with `cache: 'no-cache'`; on `controllerchange` the app flushes pending writes and reloads once.
 

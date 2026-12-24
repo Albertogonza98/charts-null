@@ -1,0 +1,79 @@
+# Corre las pruebas y, solo si pasan, publica la app en GitHub Pages.
+# Requiere Settings > Pages > Source = "GitHub Actions" en el repositorio.
+name: Pruebas y publicación
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    name: Pruebas
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+      # El emulador de Firestore corre sobre Java; firebase-tools 16 pide Java 25 o más nuevo.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: Sintaxis de los módulos
+        run: |
+          for f in js/*.js; do node --input-type=module --check < "$f"; done
+          node --check sw.js
+      - name: Archivos del service worker
+        # Cada archivo de la lista SHELL de sw.js tiene que existir, o la app no se instala sin señal.
+        run: |
+          node -e "
+            const fs = require('fs');
+            const m = /const SHELL = (\[[^\]]*\])/.exec(fs.readFileSync('sw.js', 'utf8'));
+            const faltan = eval(m[1]).filter((f) => f !== './' && !fs.existsSync(f));
+            if (faltan.length) { console.error('Faltan en el repositorio: ' + faltan.join(', ')); process.exit(1); }
+          "
+      - name: Instalar dependencias de las pruebas
+        working-directory: tests
+        run: npm ci
+      - name: Pruebas de rutas y de reglas de Firestore
+        working-directory: tests
+        run: npm test
+
+  publicar:
+    name: Publicar en GitHub Pages
+    needs: pruebas
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - name: Armar el sitio
+        # Se publica la app; las pruebas, las reglas y la documentación se quedan fuera.
+        run: |
+          mkdir _site
+          rsync -a --exclude='/_site' --exclude='/.git' --exclude='/.github' --exclude='/tests' \
+            --exclude='/CLAUDE.md' --exclude='/README.md' --exclude='/firestore.rules' --exclude='/.gitignore' \
+            ./ _site/
+          find _site -type f | sort
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v5

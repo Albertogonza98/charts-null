@@ -33,7 +33,7 @@ Cada casilla es un compás. Acordes separados por espacio.
 ### 1. GitHub Pages
 
 1. En este repositorio: **Settings → General → Danger Zone → Change visibility → Public**.
-2. **Settings → Pages → Build and deployment**: Source *Deploy from a branch*, Branch `main` y carpeta `/ (root)` → **Save**.
+2. En **Settings > Pages > Build and deployment** elige Source *GitHub Actions*. Con eso, cada cambio en `main` pasa primero por las pruebas (`.github/workflows/pages.yml`) y solo se publica si pasan.
 3. En un par de minutos la app queda en `https://albertogonza98.github.io/charts-null/`.
 
 Sin Firebase la app abre en **modo de prueba**: guarda solo en el navegador de quien la usa. Sirve para probarla, no para compartir.
