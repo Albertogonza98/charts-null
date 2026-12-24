@@ -1,0 +1,79 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+Charts Null: a mobile-first PWA where a band edits chord charts together in real time. Static site, vanilla ES modules, no framework, no bundler, no package.json. Backend is Firebase (Google sign-in + Firestore) loaded from CDN at runtime. All UI text, code comments and commit messages are in Spanish (Mexican usage); keep new ones consistent.
+
+## Commands
+
+There is no build and no linter. The files in the repo are what gets served. Tests live in `tests/` with their own `package.json`; nothing there is part of the app.
+
+- Tests: `cd tests && npm install`, then `npm test` (both suites), or one at a time:
+  - `npm run test:paths`: pure Node, covers the dotted-path helpers and `cleanSec` in `js/store.js`.
+  - `npm run test:rules`: runs `rules.test.mjs` against `../firestore.rules` in the Firestore emulator (needs Java; fetches `firebase-tools` through `npx`). Each case states ALLOW or DENY; add a case there before changing a rule.
+
+- Run locally: `python3 -m http.server 8765 --bind 127.0.0.1`, then open `http://127.0.0.1:8765/?prueba`.
+  - `?prueba` forces the local store (localStorage, no account). Without it the app talks to the production Firebase project in `js/firebase-config.js`, and Google sign-in only works from domains authorized in the Firebase console.
+  - The service worker is only registered on `https:`, so local http runs never hit the cache logic in `sw.js`.
+- Syntax check: `for f in js/*.js; do node --input-type=module --check < "$f"; done; node --check sw.js`
+- Exercise pure logic in Node (no DOM needed): `js/theory.js`, `js/instruments.js`, and `toText`/`parseText` in `js/export.js` import cleanly, e.g.
+  `node --input-type=module -e "const T=await import('$PWD/js/theory.js'); console.log(T.roman(T.chord('Am7'),'C'))"`
+  `js/app.js`, `js/store.js`, `js/sound.js` and `makePdf` need a browser.
+
+## Deploy
+
+- GitHub Pages serves `main` from the repo root (`.nojekyll` present). A push to `main` is a production deploy.
+- `firestore.rules` is not deployed from the repo (no `firebase.json`, no CLI setup). It is pasted by hand into the Firebase console. A change to the rules file has no effect until someone publishes it there, so a code change that depends on a new rule breaks production if it is pushed first.
+- `sw.js`: every commit so far bumps `const V = 'charts-null-vN'`. Any new file the app needs offline must also be added to the `SHELL` list. Same-origin requests are network-first with `cache: 'no-cache'`; on `controllerchange` the app flushes pending writes and reloads once.
+
+## Architecture
+
+### Modules
+
+- `js/app.js`: all screens, routing, editing, write queue, undo. The only module that touches the DOM apart from `makePdf`.
+- `js/store.js`: data layer. `makeStore(cfg)` returns one of two implementations with the same method set: `fireStore` (Firestore + Auth) or `localStore` (one localStorage blob keyed by document path). Any method added or changed must be done in both.
+- `js/theory.js`: bar tokenizer and harmony (roman numerals, Nashville numbers, diatonic palette, transposition). Ported from an earlier app, written in a dense minified-like style.
+- `js/export.js`: `toText` / `parseText` (plain-text chart, round-trips for import) and `makePdf` (jsPDF, loaded as the global `window.jspdf` from a script tag in `index.html`).
+- `js/instruments.js`: fretboard and piano SVG builders, chord tones from a symbol, chord naming from picked notes. Pure functions returning strings.
+- `js/sound.js`: WebAudio synthesis (Karplus-Strong pluck, additive piano), no audio files.
+
+### Data model (Firestore paths; localStore mirrors them as keys)
+
+- `bands/{bandId}`: `name`, `memberIds[]`, `members{uid: {name, role, instrument, via}}`, `instruments[]`, `inviteGen` (number, absent means 0).
+- `bands/{bandId}/songs/{songId}`: `title`, `version`, `tempo`, `meter`, `key`, `feel`, `updatedBy`, `updatedAt`.
+- `.../songs/{songId}/sections/{secId}`: `order` (sparse number, new ones use midpoints), `name`, `repeat`, `repFrom`, `repTo`, `meter`, `group`, `nav`, `notes`, `barIds[]`, `chords{barId: text}`.
+- `.../songs/{songId}/parts/{instSlug_secId}`: `inst`, `sec`, `bars{barId: text}`, `review{barId: true}`, `notes`, `tab`. The doc id comes from `partId()` in `app.js`.
+- `.../songs/{songId}/presence/{uid}`, and top-level `invites/{code}`: `bandId`, `bandName`, `createdBy`, `gen`.
+
+Bars have stable ids. A section stores order in `barIds` and content in `chords`. Instrument parts key their per-bar notes by the same bar id, which is what lets a part follow its bar when the General chart is reordered. Consequences implemented in `app.js`: a chord change calls `markReview` to flag parts with text in that bar; part notes whose bar or section no longer exists show up through `orphans()` in the "Sin compas" tray.
+
+### Patch conventions
+
+Store updates take flat objects with dotted field paths (`'chords.<barId>'`, `'members.<uid>.instrument'`) and two sentinels: `{__del: 1}` (delete field) and `{__union: [...]}` (array union). `fireStore` translates them in `conv`; `localStore` in `setPath`. `updatePart` is different: it uses `setDoc(..., {merge: true})` through `nest()`, which only translates `__del`.
+
+### app.js state and rendering
+
+- One global state object `S`, snapshot unsubscribers in `U`. Views are rebuilt with `innerHTML` (`shell()`, `renderSong()`), then handlers are attached in `bindSong()` / `bindHelper()` by event delegation on `#sheet`, `#side`, `#ihelp`.
+- Remote snapshots do not always re-render. `onSecs` compares `sigOf(secs)` (ids, order, barIds, repeat range) with `renderedSig`: a structural change triggers `renderSong(true)` (which restores focus and caret), otherwise only input values that are not focused are patched in place. `onParts` and `onSongs` follow the same patch-in-place approach.
+- Writes are optimistic and debounced (450 ms) through `writeSec`, `writeSong`, `writePart`. Queued values live in `pending` / `pendingParts` and are re-applied on top of incoming snapshots so remote echoes do not overwrite what the user is typing. They are flushed on blur, tab switch, `pagehide`, `visibilitychange` and before reload. New edit paths should go through these functions, not call the store directly, or they skip undo, the pending overlay and `markReview`.
+- Routing: hash for views (`#canciones`, `#banda`, `#c/<songId>`), query string for `?unirse=<inviteCode>` and `?prueba`.
+- The `S.tab` value is either `'General'` or an instrument name from `band.instruments`. `kindOf(inst)` in `instruments.js` regex-matches the name to decide whether the fretboard or piano helper appears.
+
+### Bar syntax and export shape
+
+`theory.tok()` is the single tokenizer for a bar's text (chord, `/`, `%`, `N.C.`, `^`, `[1.`, `(7/8)`); the timing checks in `analyze()` and both exporters depend on it. `export.js` does not read Firestore shapes: `legacy()` and `legacyPart()` in `app.js` convert state into `{title, key, ..., sections: [{name, bars: [], subs: [], ...}]}`. `parseText` must stay the inverse of `toText`, since importing pasted text is a user-facing feature. `makePdf` passes every string through `lat()`, which drops anything outside Latin-1, because the built-in jsPDF fonts cannot render it.
+
+### Untrusted data
+
+Any band member can write any document shape under `songs/**` (the rules do not validate it), so everything read from Firestore is attacker-controlled input for the other members' browsers. Two things keep that safe and must stay in place:
+
+- Every value interpolated into an `innerHTML` template goes through `esc()`, numbers included.
+- Bar ids are used to build dotted paths (`'chords.' + barId`). `cleanSec` in `store.js` runs on every section snapshot in both stores and drops bar ids that are not alphanumeric; `pathKeys` makes `setField`, `getField`, `nest` and `setPath` ignore any path with a `__proto__`, `constructor` or `prototype` segment. Build paths only through these helpers.
+
+### Security rules
+
+`firestore.rules` is the only access control (the Firebase web config in `js/firebase-config.js` is public by design). Joining a band is a client-side update that the `joining()` rule validates against an existing `invites/{code}` doc, so the shape written by `joinBand` in `store.js` and that rule must change together.
+
+Invites are retired by generation, not deleted: an invite is valid only while its `gen` equals the band's `inviteGen`. The rules refuse an admin update that removes someone from `memberIds` unless it also raises `inviteGen`, and only admins can change it. The "Quitar" handler in `app.js` does both in one update.
