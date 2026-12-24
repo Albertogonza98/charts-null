@@ -171,3 +171,8 @@ body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador
 .plist li>button:first-child{flex:1;text-align:left;font:500 14px Archivo,sans-serif;min-height:36px;border:0;border-left:3px solid #e08a00;background:var(--chip);padding:6px 10px}
 .plist li.ok{color:var(--mut)}
 @media(max-width:600px){.cg{padding:12px 4px 0 9px}.pn{padding:4px 4px 6px 9px;font-size:13.5px}.bar.rv .okb{font-size:10px;padding:0 4px}}
+
+/* Repetir solo un rango */
+.rng{font-size:14px;color:var(--mut);display:flex;align-items:center;gap:4px}
+.rng .num{width:58px;min-height:40px;border:1px solid var(--soft);border-radius:4px;background:var(--paper);color:var(--ink);padding:4px 6px;font-size:16px}
+.xr{position:absolute;right:-1px;top:-2px;transform:translateX(100%);font:700 13px Kalam,cursive;background:var(--paper);padding:0 3px;z-index:1}

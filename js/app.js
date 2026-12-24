@@ -1,6 +1,6 @@
 // Charts Null · etapa 1: banda, invitaciones y chart general compartido en vivo.
 import * as T from './theory.js';
-import { toText, makePdf, parseText, setNums, count } from './export.js';
+import { toText, makePdf, parseText, setNums, count, repRange } from './export.js';
 import { makeStore, newId, DEFAULT_INSTRUMENTS } from './store.js';
 import { CONFIG } from './firebase-config.js';
 
@@ -31,7 +31,7 @@ function secData(order, name, bars, o = {}) {
 }
 function newSongData(c) {
   const songDoc = { title: c.title, version: c.version || 'v1', tempo: c.tempo || '120', meter: c.meter || '4/4', key: c.key || 'C', feel: c.feel || '', updatedBy: S.user.name, updatedAt: Date.now(), createdAt: Date.now() };
-  const secs = c.sections.map((s, i) => secData((i + 1) * 1000, s.name, s.bars, { repeat: s.repeat || 1, meter: s.meter || '', group: s.group || '', nav: s.nav || '', notes: s.notes || '' }));
+  const secs = c.sections.map((s, i) => secData((i + 1) * 1000, s.name, s.bars, { repeat: s.repeat || 1, repFrom: s.repFrom || '', repTo: s.repTo || '', meter: s.meter || '', group: s.group || '', nav: s.nav || '', notes: s.notes || '' }));
   return [songDoc, secs];
 }
 const TPL = () => ({ title: 'Canción nueva', tempo: '120', meter: '4/4', key: 'C', feel: 'Rock recto', sections: [
@@ -40,7 +40,7 @@ const TPL = () => ({ title: 'Canción nueva', tempo: '120', meter: '4/4', key: '
 const legacy = () => {
   const s = song();
   return { title: s.title, version: s.version, tempo: s.tempo, meter: s.meter, key: s.key, feel: s.feel,
-    sections: S.secs.map((x) => ({ name: x.name, repeat: x.repeat || 1, meter: x.meter || '', group: x.group || '', nav: x.nav || '', notes: x.notes || '', bars: (x.barIds || []).map((id) => x.chords?.[id] ?? '') })) };
+    sections: S.secs.map((x) => ({ name: x.name, repeat: x.repeat || 1, repFrom: x.repFrom || '', repTo: x.repTo || '', meter: x.meter || '', group: x.group || '', nav: x.nav || '', notes: x.notes || '', bars: (x.barIds || []).map((id) => x.chords?.[id] ?? '') })) };
 };
 
 // ---------- partes por instrumento ----------
@@ -287,7 +287,7 @@ function openSong(id) {
   renderSong(false);
 }
 function closeSong() { if (!S.songId) return; flushAll(); U.secs && U.secs(); U.pres && U.pres(); U.parts && U.parts(); U.secs = U.pres = U.parts = null; S.songId = null; S.secs = []; S.pres = []; S.parts = []; }
-const sigOf = (secs) => secs.map((s) => [s.id, s.order, (s.barIds || []).join(','), s.repeat].join(':')).join('|');
+const sigOf = (secs) => secs.map((s) => [s.id, s.order, (s.barIds || []).join(','), s.repeat, s.repFrom || '', s.repTo || ''].join(':')).join('|');
 function onSecs(list) {
   list.sort((a, b) => (a.order || 0) - (b.order || 0));
   for (const s of list) for (const [k, p] of pending) { const [id, f] = k.split('|'); if (id === s.id) setField(s, f, p.value); }
@@ -334,9 +334,11 @@ function sheetHTML(s) {
     ${part ? '' : '<button class="add" type="button" data-a="addsec">+ Agregar sección</button>'}`;
 }
 function barClasses(x, k, j, segLen, isLast) {
-  const ids = x.barIds || [], rep = +x.repeat || 1, cl = ['bar'];
-  if (k === 0 && rep > 1) cl.push('rs');
-  if (k === ids.length - 1) cl.push(rep > 1 ? 're' : isLast ? 'fin' : 'dbl'); else if (j === segLen - 1) cl.push('rr');
+  const ids = x.barIds || [], R = repRange(x), cl = ['bar'];
+  if (R && k === R.a) cl.push('rs');
+  if (R && k === R.b) { cl.push('re'); if (k !== ids.length - 1) cl.push('rex'); }
+  else if (k === ids.length - 1) cl.push(isLast ? 'fin' : 'dbl');
+  else if (j === segLen - 1) cl.push('rr');
   return cl;
 }
 function rowsHTML(x, isLast, cell) {
@@ -344,7 +346,8 @@ function rowsHTML(x, isLast, cell) {
   let rows = '';
   for (let r = 0; r * 4 < Math.max(ids.length, 1); r++) {
     const seg = ids.slice(r * 4, r * 4 + 4), lastRow = (r + 1) * 4 >= ids.length;
-    rows += '<div class="row">' + seg.map((id, j) => cell(id, r * 4 + j, barClasses(x, r * 4 + j, j, seg.length, isLast))).join('') + (lastRow && rep > 1 ? `<span class="x">x${rep}</span>` : '<span></span>') + '</div>';
+    const R = repRange(x);
+    rows += '<div class="row">' + seg.map((id, j) => { const cl = barClasses(x, r * 4 + j, j, seg.length, isLast); return cell(id, r * 4 + j, cl).replace(/<\/div>$/, (cl.includes('rex') ? `<span class="xr">x${rep}</span>` : '') + '</div>'); }).join('') + (lastRow && R && R.b === ids.length - 1 ? `<span class="x">x${rep}</span>` : '<span></span>') + '</div>';
   }
   return rows;
 }
@@ -352,10 +355,11 @@ const showChord = (raw, key) => (S.nums ? T.toks(raw).map((t) => T.showTok(t, ke
 function secHTML(s, x, i, isLast) {
   const L = LET(i), ids = x.barIds || [], rep = +x.repeat || 1;
   const rows = rowsHTML(x, isLast, (id, k, cl) => `<div class="${cl.join(' ')}"><span class="eb"></span><input class="ch${S.nums ? ' ro' : ''}" data-s="${esc(x.id)}" data-b="${esc(id)}" value="${esc(showChord(x.chords?.[id] ?? '', s.key))}"${S.nums ? ' readonly' : ''} placeholder="·" aria-label="Sección ${L}, compás ${k + 1}" autocomplete="off" autocapitalize="off" spellcheck="false"></div>`);
-  const cnt = rep > 1 ? `(${ids.length} x${rep})` : `(${ids.length})`;
+  const cnt = count({ bars: ids, repeat: rep, repFrom: x.repFrom, repTo: x.repTo });
   return `<div class="sec" data-s="${esc(x.id)}"><div class="sh"><span class="let">${L}</span>
     <input class="nm" data-f="name" value="${esc(x.name)}" aria-label="Nombre de la sección ${L}"><span class="cnt">${cnt}</span>
     <label>Repetir <select data-f="repeat">${[1, 2, 3, 4, 6, 8].map((n) => `<option value="${n}"${rep === n ? ' selected' : ''}>x${n}</option>`).join('')}</select></label>
+    ${rep > 1 ? `<span class="rng">compases <input type="number" inputmode="numeric" class="num" data-rf="repFrom" min="1" max="${ids.length}" value="${esc(x.repFrom || 1)}" aria-label="Repetir desde el compás"> a <input type="number" inputmode="numeric" class="num" data-rf="repTo" min="1" max="${ids.length}" value="${esc(x.repTo || ids.length)}" aria-label="Repetir hasta el compás"></span>` : ''}
     <input class="sm" data-f="meter" value="${esc(x.meter)}" placeholder="Compás" aria-label="Compás de la sección" title="Vacío = el compás de la canción">
     <input class="sm" data-f="group" value="${esc(x.group)}" placeholder="2+2+3" aria-label="Agrupación de tiempos">
     <span class="who" data-who="${esc(x.id)}" hidden></span>
@@ -370,7 +374,7 @@ function secPartHTML(s, x, i, isLast) {
   const rows = rowsHTML(x, isLast, (id, k, cl) => { const rv = !!p?.review?.[id]; if (rv) cl.push('rv');
     return `<div class="${cl.join(' ')} pb"><span class="eb"></span><span class="cg">${esc(showChord(x.chords?.[id] ?? '', s.key)) || '·'}</span><input class="pn" data-s="${esc(x.id)}" data-b="${esc(id)}" value="${esc(p?.bars?.[id] ?? '')}" placeholder="" aria-label="${esc(S.tab)}, sección ${L}, compás ${k + 1}" autocomplete="off" spellcheck="false"><button type="button" class="okb" data-ok="${esc(x.id)}|${esc(id)}" title="El acorde cambió en el General. Toca para marcar como revisado">Revisar ✓</button></div>`; });
   const ml = x.meter ? x.meter + (x.group ? ' = ' + x.group : '') : '';
-  return `<div class="sec" data-s="${esc(x.id)}"><div class="sh"><span class="let">${L}</span><span class="nmv">${esc(x.name)}</span><span class="cnt">${rep > 1 ? `(${ids.length} x${rep})` : `(${ids.length})`}${ml ? ' · ' + esc(ml) : ''}</span><span class="who" data-who="${esc(x.id)}" hidden></span></div>
+  return `<div class="sec" data-s="${esc(x.id)}"><div class="sh"><span class="let">${L}</span><span class="nmv">${esc(x.name)}</span><span class="cnt">${esc(count({ bars: ids, repeat: rep, repFrom: x.repFrom, repTo: x.repTo }))}${ml ? ' · ' + esc(ml) : ''}</span><span class="who" data-who="${esc(x.id)}" hidden></span></div>
     ${x.notes || x.nav ? `<p class="gn">${esc([x.notes, x.nav].filter(Boolean).join(' · '))}</p>` : ''}
     <div class="rows">${rows}</div>
     <div class="sf psf"><input data-pf="notes" value="${esc(p?.notes ?? '')}" placeholder="${esc(PH[S.tab] || 'Notas de ' + S.tab)} en esta sección" aria-label="Notas de ${esc(S.tab)} en la sección ${L}">
@@ -500,7 +504,7 @@ async function secOp(a, id, btn) {
   else if (a === 'up' && i > 0) { const o = S.secs[i - 1]; const t = x.order; x.order = o.order; o.order = t; up(x.id, { order: x.order }); up(o.id, { order: o.order }); S.secs.sort((p, q) => p.order - q.order); renderSong(false); }
   else if (a === 'down' && i < S.secs.length - 1) { const o = S.secs[i + 1]; const t = x.order; x.order = o.order; o.order = t; up(x.id, { order: x.order }); up(o.id, { order: o.order }); S.secs.sort((p, q) => p.order - q.order); renderSong(false); }
   else if (a === 'sdup') {
-    const d = secData(nextOrder(i), x.name, (x.barIds || []).map((b) => x.chords?.[b] ?? ''), { repeat: x.repeat || 1, meter: x.meter || '', group: x.group || '', nav: x.nav || '', notes: x.notes || '' });
+    const d = secData(nextOrder(i), x.name, (x.barIds || []).map((b) => x.chords?.[b] ?? ''), { repeat: x.repeat || 1, repFrom: x.repFrom || '', repTo: x.repTo || '', meter: x.meter || '', group: x.group || '', nav: x.nav || '', notes: x.notes || '' });
     try {
       const nid = await S.store.addSection(S.bandId, S.songId, d);
       const ps = S.parts.filter((p) => p.sec === x.id);
@@ -533,6 +537,11 @@ function bindSong() {
     if (t.id === 'key') { writeSong('key', t.value, 0); renderSide(); if (S.nums) renderSong(false); else analyze(); return; }
     if (map[t.id]) { writeSong(map[t.id], t.value); if (t.id === 'meter') anLater(); }
   });
+  sheet.addEventListener('change', (e) => { const t = e.target; if (!t.dataset.rf) return; const se = t.closest('.sec'), x = secById(se.dataset.s); if (!x) return;
+    const n = (x.barIds || []).length; let a = +se.querySelector('[data-rf=repFrom]').value || 1, b = +se.querySelector('[data-rf=repTo]').value || n;
+    a = Math.max(1, Math.min(a, n)); b = Math.max(a, Math.min(b, n));
+    const patch = { repFrom: a === 1 ? '' : a, repTo: b === n ? '' : b }; Object.assign(x, patch);
+    S.store.updateSection(S.bandId, S.songId, x.id, patch).catch(failed); touchSong(); renderSong(false); });
   sheet.addEventListener('focusin', (e) => { const t = e.target, se = t.closest('.sec'); if (t.dataset.b) S.act = { s: t.dataset.s, b: t.dataset.b }; else if (se) S.act = { s: se.dataset.s, b: S.act.s === se.dataset.s ? S.act.b : null }; if (se) presence(se.dataset.s); });
   sheet.addEventListener('focusout', (e) => { const t = e.target;
     if (t.classList.contains('pn') || t.dataset.pf) { const se = t.closest('.sec'); flushParts((q) => q.secId === se?.dataset.s); return; }

@@ -2,7 +2,9 @@
 import {toks,tok,showTok,SUP} from './theory.js';
 let nums=false;
 export function setNums(v){nums=!!v}
-const count=s=>s.repeat>1?`(${s.bars.length} x${s.repeat})`:`(${s.bars.length})`;
+// Rango que se repite dentro de una sección (por defecto, toda la sección).
+export function repRange(x){const n=(x.barIds||x.bars||[]).length,rep=+x.repeat||1;if(rep<2||!n)return null;let a=(+x.repFrom||1)-1,b=(+x.repTo||n)-1;a=Math.max(0,Math.min(a,n-1));b=Math.max(a,Math.min(b,n-1));return {a,b,rep,full:a===0&&b===n-1}}
+const count=s=>{const n=s.bars.length,r=repRange(s);return !r?`(${n})`:r.full?`(${n} x${r.rep})`:`(${n} · ${r.a+1}–${r.b+1} x${r.rep})`};
 // ---------- texto ----------
 function meterLabel(c,i){const s=c.sections[i],m=s.meter||c.meter,prev=i?(c.sections[i-1].meter||c.meter):c.meter;return (s.meter||m!==prev)?m+(s.group?' = '+s.group:''):''}
 function barShow(c,b){return toks(b).filter(t=>tok(t).k!=='end').map(t=>nums?showTok(t,c.key):t).join(' ')}
@@ -13,11 +15,16 @@ function toText(c){
   c.sections.forEach((s,i)=>{
     const L=String.fromCharCode(65+(i%26)),ml=meterLabel(c,i);
     out.push(`[${L}] ${(s.name||'').toUpperCase()} ${count(s)}${ml?' — '+ml:''}${s.drums?'   '+s.drums:''}`);
-    for(let r=0;r*4<s.bars.length;r++){
-      const seg=s.bars.slice(r*4,r*4+4),lastRow=(r+1)*4>=s.bars.length;
-      let line=(r===0&&s.repeat>1?'|: ':'| ')+seg.map((b,j)=>{const sub=s.subs&&s.subs[r*4+j];return (endOf(b)+barShow(c,b)+(sub?' «'+sub+'»':'')).padEnd(7)}).join(' | ');
-      line+=lastRow?(s.repeat>1?' :|  x'+s.repeat:i===last?' |]':' ||'):' |';
-      out.push(line);
+    const R=repRange(s),n=s.bars.length;
+    for(let r=0;r*4<n;r++){
+      const seg=s.bars.slice(r*4,r*4+4);let line='';
+      seg.forEach((b,j)=>{const k=r*4+j,sub=s.subs&&s.subs[k];
+        if(R&&k===R.a)line+='|: ';else if(!(R&&k===R.b+1&&j>0))line+='| ';
+        line+=(endOf(b)+barShow(c,b)+(sub?' «'+sub+'»':'')).padEnd(7)+' ';
+        if(R&&k===R.b)line+=':| x'+R.rep+' ';});
+      const kl=r*4+seg.length-1;
+      if(!(R&&kl===R.b))line+=kl===n-1?(i===last?'|]':'||'):'|';
+      out.push(line.trimEnd());
     }
     if(s.bass)out.push('   Bajo/guitarra: '+s.bass);
     if(s.notes)out.push('   Notas: '+s.notes);
@@ -51,23 +58,27 @@ function makePdf(c){
     if(s.drums)para('Batería: '+s.drums,'bold',9);
     if(s.nav)para(s.nav,'italic',9);
     y+=4;
+    const R=repRange(s);
     for(let r=0;r<rows;r++){
       const seg=s.bars.slice(r*4,r*4+4),lastRow=r===rows-1,top=y;
       d.setDrawColor(200,200,200);d.setLineWidth(.5);d.line(M,top+rh,M+seg.length*cw,top+rh);d.setDrawColor(20,20,20);
       seg.forEach((b,j)=>{
         const x=M+j*cw;d.setLineWidth(.9);d.line(x,top,x,top+rh);
-        if(r===0&&j===0&&s.repeat>1){d.setLineWidth(3);d.line(x,top,x,top+rh);d.setLineWidth(.9);d.line(x+5,top,x+5,top+rh);d.setFillColor(20,20,20);d.circle(x+9,top+rh*.38,1.4,'F');d.circle(x+9,top+rh*.62,1.4,'F')}
+        const k=r*4+j,startRep=R&&k===R.a;
+        if(startRep){d.setLineWidth(3);d.line(x,top,x,top+rh);d.setLineWidth(.9);d.line(x+5,top,x+5,top+rh);d.setFillColor(20,20,20);d.circle(x+9,top+rh*.38,1.4,'F');d.circle(x+9,top+rh*.62,1.4,'F')}
+        if(R&&k===R.b){const xe=x+cw;d.setFillColor(20,20,20);d.circle(xe-9,top+rh*.38,1.4,'F');d.circle(xe-9,top+rh*.62,1.4,'F');d.setLineWidth(.9);d.line(xe-5,top,xe-5,top+rh);d.setLineWidth(3);d.line(xe,top,xe,top+rh);
+          d.setFont('helvetica','bold');if(k===s.bars.length-1&&j===seg.length-1){d.setFontSize(11);d.text('x'+R.rep,xe+5,top+rh/2+4)}else{d.setFontSize(9);d.text('x'+R.rep,xe+4,top+9)}}
         const e=toks(b).map(tok).find(z=>z.k==='end');
         if(e){d.setLineWidth(.8);d.line(x+3,top+2,x+cw*.6,top+2);d.line(x+3,top+2,x+3,top+8);d.setFont('helvetica','bold');d.setFontSize(8);d.text(e.n+'.',x+6,top+10)}
         let fs=15;const t=lat(barShow(c,b));d.setFont('helvetica','bold');d.setFontSize(fs);while(d.getTextWidth(t)>cw-18&&fs>8){fs--;d.setFontSize(fs)}
-        const tx=x+(r===0&&j===0&&s.repeat>1?14:8),sub=s.subs&&s.subs[r*4+j];
+        const tx=x+(startRep?14:8),sub=s.subs&&s.subs[r*4+j];
         d.text(t,tx,hasSubs?top+19:top+rh-11);
         if(sub){let fz=9.5;const st=lat(sub);d.setFont('helvetica','bolditalic');d.setFontSize(fz);while(d.getTextWidth(st)>cw-14&&fz>6){fz-=.5;d.setFontSize(fz)}d.setTextColor(170,30,20);d.text(st,tx,top+rh-8);d.setTextColor(20,20,20)}
       });
-      const xr=M+seg.length*cw;
-      if(lastRow){
-        if(s.repeat>1){d.setFillColor(20,20,20);d.circle(xr-9,top+rh*.38,1.4,'F');d.circle(xr-9,top+rh*.62,1.4,'F');d.setLineWidth(.9);d.line(xr-5,top,xr-5,top+rh);d.setLineWidth(3);d.line(xr,top,xr,top+rh);d.setFont('helvetica','bold');d.setFontSize(11);d.text('x'+s.repeat,xr+5,top+rh/2+4)}
-        else if(i===last){d.setLineWidth(.9);d.line(xr-5,top,xr-5,top+rh);d.setLineWidth(3);d.line(xr,top,xr,top+rh)}
+      const xr=M+seg.length*cw,kl=r*4+seg.length-1;
+      if(R&&kl===R.b){}
+      else if(lastRow){
+        if(i===last){d.setLineWidth(.9);d.line(xr-5,top,xr-5,top+rh);d.setLineWidth(3);d.line(xr,top,xr,top+rh)}
         else{d.setLineWidth(.9);d.line(xr-4,top,xr-4,top+rh);d.line(xr,top,xr,top+rh)}
       }else{d.setLineWidth(.9);d.line(xr,top,xr,top+rh)}
       y+=rh+4;
@@ -97,15 +108,19 @@ export function parseText(txt){
       if(m=/FEEL:\s*(.+?)(\s{2,}|$)/i.exec(l))c.feel=m[1].replace(/\(números\)/,'').trim();
       continue}
     if(/^FORMA:/i.test(l))continue;
-    if(m=/^\[[A-Z]\]\s*(.+?)\s*\((\d+)(?:\s*x(\d+))?\)\s*(?:—\s*(\d+\/\d+)(?:\s*=\s*([\d+]+))?)?\s*(.*)$/.exec(l)){
+    if(m=/^\[[A-Z]\]\s*(.+?)\s*\((\d+)(?:\s*·\s*\d+–\d+)?(?:\s*x(\d+))?\)\s*(?:—\s*(\d+\/\d+)(?:\s*=\s*([\d+]+))?)?\s*(.*)$/.exec(l)){
       s={name:m[1].charAt(0)+m[1].slice(1).toLowerCase(),repeat:+(m[3]||1),meter:m[4]&&m[4]!==c.meter?m[4]:'',group:m[5]||'',nav:'',notes:(m[6]||'').trim(),bars:[]};
       c.sections.push(s);continue}
     if(l.startsWith('|')&&s){
-      const inner=l.replace(/^\|:?/,'').replace(/(:?\|\]?|\|\|)\s*(x\d+)?\s*$/,'');
-      inner.split('|').map(x=>x.replace(/«[^»]*»/g,'').trim()).forEach(b=>{if(b!=='')s.bars.push(b.replace(/^\[(\d)\.\s*/,'[$1. '))});
+      l.replace(/«[^»]*»/g,'').split(/(\|:|:\|\s*x\d+|:\||\|\]|\|\||\|)/).forEach(t=>{
+        if(t==='|:'){s.repFrom=s.bars.length+1;return}
+        const e=/^:\|\s*(?:x(\d+))?$/.exec(t);if(e){s.repTo=s.bars.length;if(e[1])s.repeat=+e[1];return}
+        if(/^\|/.test(t))return;
+        const b=t.trim();if(b)s.bars.push(b.replace(/^\[(\d)\.\s*/,'[$1. '));});
       continue}
     if(s){const n=l.replace(/^(Bajo\/guitarra|Notas):\s*/i,'');s.notes=s.notes?s.notes+'. '+n:n}
   }
+  c.sections.forEach(x=>{if(x.repFrom===1)delete x.repFrom;if(x.repTo===x.bars.length)delete x.repTo});
   if(!c.title)c.title='Canción importada';
   return c;
 }
