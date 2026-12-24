@@ -93,7 +93,17 @@ function setBand(id) {
   if (S.bandId === id && U.songs) return;
   S.bandId = id; try { localStorage.setItem('cn-band', id); } catch (e) {}
   U.songs && U.songs(); S.songs = [];
-  U.songs = S.store.watchSongs(id, (list) => { S.songs = list; onSongs(); }, () => toast('No se pudieron leer las canciones'));
+  watchSongsFor(id, 0);
+}
+// Al crear una banda, la lista de canciones puede pedirse antes de que el servidor
+// registre la banda y Firebase la rechaza; se reintenta unos segundos después.
+function watchSongsFor(id, tries) {
+  U.songs = S.store.watchSongs(id, (list) => { S.songs = list; onSongs(); }, () => {
+    if (S.bandId !== id) return;
+    U.songs = null;
+    if (tries < 6) setTimeout(() => { if (S.bandId === id && !U.songs) watchSongsFor(id, tries + 1); }, 1500 * (tries + 1));
+    else toast('No se pudieron leer las canciones; recarga la página');
+  });
 }
 function onSongs() {
   if (S.view === 'songs') renderSongs();
@@ -204,7 +214,11 @@ function openSong(id) {
     U.pres = S.store.watchPresence(S.bandId, id, (p) => { S.pres = p; paintPresence(); });
   }
   S.view = 'song';
-  if (!song()) { shell('', '<section class="card"><h2>Abriendo…</h2></section>', false); return; }
+  if (!song()) {
+    shell('<a class="back" href="#canciones">← Canciones</a>', '<section class="card"><h2>Abriendo…</h2></section>', false);
+    const want = id; setTimeout(() => { if (S.view === 'song' && S.songId === want && !song() && $('secs') == null) shell('<a class="back" href="#canciones">← Canciones</a>', '<section class="card"><h2>No encontré esta canción</h2><p>Puede que la hayan borrado o que no haya conexión. Regresa a Canciones o recarga la página.</p></section>', false); }, 10000);
+    return;
+  }
   renderSong(false);
 }
 function closeSong() { if (!S.songId) return; flushAll(); U.secs && U.secs(); U.pres && U.pres(); U.secs = U.pres = null; S.songId = null; S.secs = []; S.pres = []; }
