@@ -1,0 +1,129 @@
+// Ayudas visuales para componer: diapasón de guitarra y bajo, y teclado de piano.
+import { chord as parseChord, qtype, pcOf, nm, parseKey } from './theory.js';
+
+export const TUNINGS = {
+  guitarra: [
+    ['Estándar', ['E', 'A', 'D', 'G', 'B', 'E']],
+    ['Drop D', ['D', 'A', 'D', 'G', 'B', 'E']],
+    ['Medio tono abajo', ['Eb', 'Ab', 'Db', 'Gb', 'Bb', 'Eb']],
+    ['Un tono abajo', ['D', 'G', 'C', 'F', 'A', 'D']],
+    ['Drop C', ['C', 'G', 'C', 'F', 'A', 'D']],
+    ['DADGAD', ['D', 'A', 'D', 'G', 'A', 'D']],
+    ['Open G', ['D', 'G', 'D', 'G', 'B', 'D']],
+    ['7 cuerdas', ['B', 'E', 'A', 'D', 'G', 'B', 'E']],
+  ],
+  bajo: [
+    ['4 cuerdas', ['E', 'A', 'D', 'G']],
+    ['5 cuerdas', ['B', 'E', 'A', 'D', 'G']],
+    ['Drop D', ['D', 'A', 'D', 'G']],
+    ['Medio tono abajo', ['Eb', 'Ab', 'Db', 'Gb']],
+    ['6 cuerdas', ['B', 'E', 'A', 'D', 'G', 'C']],
+  ],
+};
+export function kindOf(inst) {
+  if (/guitar/i.test(inst)) return 'guitarra';
+  if (/bajo|bass/i.test(inst)) return 'bajo';
+  if (/teclad|piano|key|sinte/i.test(inst)) return 'piano';
+  return null;
+}
+
+const IV = { 0: 'R', 1: 'b2', 2: '2', 3: 'b3', 4: '3', 5: '4', 6: 'b5', 7: '5', 8: '#5', 9: '6', 10: 'b7', 11: '7' };
+// Notas de un acorde a partir de su cifrado: raíz, intervalos y bajo.
+export function chordTones(sym) {
+  const first = String(sym || '').trim().split(/\s+/).find((t) => parseChord(t));
+  const c = first && parseChord(first);
+  if (!c) return null;
+  const q = c.q, ty = qtype(q);
+  let set;
+  if (/^5$/.test(q)) set = [0, 7];
+  else if (ty === 'hdim') set = [0, 3, 6, 10];
+  else if (ty === 'dim') set = /7/.test(q) ? [0, 3, 6, 9] : [0, 3, 6];
+  else if (ty === 'aug') set = [0, 4, 8];
+  else if (ty === 'min') set = [0, 3, 7];
+  else set = [0, 4, 7];
+  if (/sus2/.test(q)) set = set.map((x) => (x === 3 || x === 4 ? 2 : x));
+  else if (/sus/.test(q)) set = set.map((x) => (x === 3 || x === 4 ? 5 : x));
+  if (ty !== 'hdim' && ty !== 'dim') {
+    if (/maj(7|9|11|13)|M7|Δ/.test(q)) set.push(11);
+    else if (/(^|[^d])(7|9|11|13)/.test(q.replace(/add\d+/, ''))) set.push(10);
+  }
+  if (/6/.test(q) && !/b6/.test(q)) set.push(9);
+  if (/9|add9|add2/.test(q)) set.push(2);
+  if (/11/.test(q)) set.push(5);
+  if (/13/.test(q)) set.push(9);
+  if (/b5/.test(q) && ty !== 'hdim') set = set.map((x) => (x === 7 ? 6 : x));
+  if (/#5/.test(q)) set = set.map((x) => (x === 7 ? 8 : x));
+  if (/b9/.test(q)) set.push(1);
+  if (/#9/.test(q)) set.push(3);
+  const root = pcOf(c.r);
+  set = [...new Set(set)];
+  return { sym: first, root, ivs: set, pcs: set.map((x) => (root + x) % 12), bass: c.b ? pcOf(c.b) : null };
+}
+const ivOf = (ct, pc) => (ct ? IV[(pc - ct.root + 12) % 12] : '');
+
+// Diapasón: cuerdas de grave (abajo) a aguda (arriba), como en la tablatura.
+export function fretboardSVG({ tuning, ct, key, showScale, labels, picks, frets = 15 }) {
+  const n = tuning.length, cw = 46, top = 22, gap = 26, left = 34, H = top + (n - 1) * gap + 30, W = left + (frets + 1) * cw + 8;
+  const p = parseKey(key || 'C'), scale = new Set((p.min ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11]).map((i) => (p.t + i) % 12));
+  const sy = (s) => top + (n - 1 - s) * gap;
+  const fx = (f) => left + f * cw + cw / 2;
+  let g = '';
+  // trastes y marcas
+  for (let f = 0; f <= frets; f++) {
+    const x = left + f * cw;
+    if (f > 0) g += `<line x1="${x}" y1="${top}" x2="${x}" y2="${sy(0)}" class="${f === 1 ? 'nut' : 'fr'}"/>`;
+    if ([3, 5, 7, 9, 15].includes(f)) g += `<circle cx="${fx(f)}" cy="${(top + sy(0)) / 2}" r="5" class="inl"/>`;
+    if (f === 12) g += `<circle cx="${fx(f)}" cy="${(top + sy(0)) / 2 - gap}" r="5" class="inl"/><circle cx="${fx(f)}" cy="${(top + sy(0)) / 2 + gap}" r="5" class="inl"/>`;
+    if (f > 0) g += `<text x="${fx(f)}" y="${H - 6}" class="fn2">${f}</text>`;
+  }
+  g += `<line x1="${left + cw}" y1="${top}" x2="${left + (frets + 1) * cw}" y2="${top}" class="fr"/>`;
+  tuning.forEach((t, s) => {
+    const y = sy(s);
+    g += `<line x1="${left + cw}" y1="${y}" x2="${left + (frets + 1) * cw}" y2="${y}" class="st" style="stroke-width:${1 + (n - 1 - s) * 0.35}"/>`;
+    g += `<text x="${left - 8}" y="${y + 4}" class="tun">${t}</text>`;
+    const open = pcOf(t);
+    for (let f = 0; f <= frets; f++) {
+      const pc = (open + f) % 12, x = fx(f), tone = ct && ct.pcs.includes(pc), picked = picks && picks[s] === f;
+      const lab = labels === 'iv' && ct ? ivOf(ct, pc) : nm(pc, key);
+      if (tone || picked) g += `<circle cx="${x}" cy="${y}" r="10.5" class="${tone ? (pc === ct.root ? 'rt' : 'tn') : 'pk0'}${picked ? ' pk' : ''}"/><text x="${x}" y="${y + 3.8}" class="lb${tone ? '' : ' lbd'}">${lab}</text>`;
+      else if (showScale && scale.has(pc)) g += `<circle cx="${x}" cy="${y}" r="4" class="sc"/>`;
+      g += `<rect x="${x - cw / 2}" y="${y - gap / 2}" width="${cw}" height="${gap}" class="hit" data-st="${s}" data-fr="${f}"><title>${nm(pc, key)}</title></rect>`;
+    }
+  });
+  return `<svg class="fb" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Diapasón">${g}</svg>`;
+}
+
+// Teclado de dos octavas desde Do; picks es un Set de números de tecla (0-23).
+export function pianoSVG({ ct, key, showScale, labels, picks }) {
+  const ww = 30, wh = 120, bw = 19, bh = 74, whites = [0, 2, 4, 5, 7, 9, 11], blacks = { 1: 0, 3: 1, 6: 3, 8: 4, 10: 5 };
+  const p = parseKey(key || 'C'), scale = new Set((p.min ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11]).map((i) => (p.t + i) % 12));
+  let w = '', b = '', W = ww * 14 + 2;
+  const mark = (k, cx, cy, white) => {
+    const pc = k % 12, tone = ct && ct.pcs.includes(pc), picked = picks && picks.has(k);
+    const lab = labels === 'iv' && ct ? ivOf(ct, pc) : nm(pc, key);
+    if (tone || picked) return `<circle cx="${cx}" cy="${cy}" r="10" class="${tone ? (pc === ct.root ? 'rt' : 'tn') : 'pk0'}${picked ? ' pk' : ''}"/><text x="${cx}" y="${cy + 3.8}" class="lb${tone ? '' : ' lbd'}">${lab}</text>`;
+    if (showScale && scale.has(pc)) return `<circle cx="${cx}" cy="${cy}" r="4" class="sc${white ? '' : ' scb'}"/>`;
+    return '';
+  };
+  for (let o = 0; o < 2; o++) {
+    whites.forEach((pc, i) => { const k = o * 12 + pc, x = 1 + (o * 7 + i) * ww;
+      w += `<rect x="${x}" y="1" width="${ww}" height="${wh}" class="wk hit" data-k="${k}"><title>${nm(pc, key)}</title></rect>${mark(k, x + ww / 2, wh - 18, true)}`;
+      if (pc === 0) w += `<text x="${x + ww / 2}" y="${wh + 14}" class="fn2">C${o + 3}</text>`; });
+    Object.entries(blacks).forEach(([pc, after]) => { const k = o * 12 + +pc, x = 1 + (o * 7 + after) * ww + ww - bw / 2;
+      b += `<rect x="${x}" y="1" width="${bw}" height="${bh}" class="bk hit" data-k="${k}"><title>${nm(+pc, key)}</title></rect>${mark(k, x + bw / 2, bh - 14, false)}`; });
+  }
+  return `<svg class="pno" viewBox="0 0 ${W} ${wh + 20}" width="${W}" height="${wh + 20}" role="img" aria-label="Teclado">${w}${b}</svg>`;
+}
+
+// Texto para anotar en el compás a partir de lo que se tocó.
+export function shapeText({ kind, tuning, picks, keys, key, ct }) {
+  if (kind === 'piano') {
+    const ks = [...keys].sort((a, b) => a - b);
+    return ks.length ? ks.map((k) => nm(k % 12, key)).join('-') : '';
+  }
+  if (!picks.some((f) => f != null)) return '';
+  if (kind === 'bajo') return picks.map((f, s) => (f == null ? null : nm((pcOf(tuning[s]) + f) % 12, key))).filter(Boolean).join('-');
+  const big = picks.some((f) => f != null && f > 9);
+  const shape = picks.map((f) => (f == null ? 'x' : String(f))).join(big ? '-' : '');
+  return (ct ? ct.sym + ' ' : '') + '(' + shape + ')';
+}

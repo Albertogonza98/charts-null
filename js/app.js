@@ -3,6 +3,7 @@ import * as T from './theory.js';
 import { toText, makePdf, parseText, setNums, count, repRange } from './export.js';
 import { makeStore, newId, DEFAULT_INSTRUMENTS } from './store.js';
 import { CONFIG } from './firebase-config.js';
+import { TUNINGS, kindOf, chordTones, fretboardSVG, pianoSVG, shapeText } from './instruments.js';
 
 const $ = (i) => document.getElementById(i);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -11,7 +12,7 @@ const LET = (i) => String.fromCharCode(65 + (i % 26));
 
 const S = {
   store: null, user: null, bands: [], bandId: null, songs: [], songId: null, secs: [], pres: [],
-  view: 'load', tab: 'General', parts: [], nums: false, sev: false, act: { s: null, b: null }, joinCode: null, joinInv: null,
+  view: 'load', tab: 'General', parts: [], helper: { chord: '', picks: [], keys: new Set(), showScale: true, labels: 'nt', open: true }, nums: false, sev: false, act: { s: null, b: null }, joinCode: null, joinInv: null,
 };
 const U = { bands: null, songs: null, secs: null, pres: null, parts: null };
 const pending = new Map();
@@ -315,10 +316,11 @@ function renderSong(keepFocus) {
       <span class="sp"></span><button type="button" id="dels" class="ghost">Borrar canción</button>
     </div>
     <div class="tabs" role="tablist">${['General', ...insts].map((t) => `<button type="button" role="tab" data-tab="${esc(t)}" aria-selected="${S.tab === t}" class="${S.tab === t ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>
+    ${part && kindOf(S.tab) ? '<div class="box ihelp" id="ihelp"></div>' : ''}
     <div class="wrap"><section class="sheet${part ? ' partv' : ''}" id="sheet">${sheetHTML(s)}</section><aside class="side" id="side"></aside></div>
     <p class="note">${part ? `Parte de ${esc(S.tab)}: escribe en cada compás lo que toca tu instrumento (fill, hits, riff, voicing). Los acordes y la forma vienen del General; si alguien cambia un acorde donde tienes algo escrito, el compás se marca para revisar.` : 'Cada compás es una casilla: escribe acordes separados por espacio. <b>%</b> repite el compás, <b>/</b> es un tiempo, <b>N.C.</b> sin acorde, <b>^</b> calderón, <b>[1.</b> y <b>[2.</b> marcan primer y segundo final, <b>(7/8)</b> cambia el compás.'}</p>`, false);
   renderedSig = sigOf(S.secs);
-  bindSong(); renderSide(); forma(); analyze(); paintPresence();
+  bindSong(); renderSide(); forma(); analyze(); paintPresence(); paintHelper();
   if (fk) { const el = app.querySelector(fk); if (el) { el.focus(); try { if (pos != null) el.setSelectionRange(pos, pos); } catch (e) {} } }
 }
 function sheetHTML(s) {
@@ -454,6 +456,64 @@ function presence(secId) {
   S.store.setPresence(S.bandId, S.songId, S.user.uid, { sec: secId, name: S.user.name, inst: myInst(), tab: S.tab }).catch(() => {});
 }
 
+// ---------- ayuda visual (guitarra, bajo, teclados) ----------
+function tuningFor(kind) { const list = TUNINGS[kind] || []; let i = 0; try { i = +localStorage.getItem('cn-tun-' + kind) || 0; } catch (e) {} return list[i] ? i : 0; }
+function songChords() { const seen = []; S.secs.forEach((x) => (x.barIds || []).forEach((b) => T.toks(x.chords?.[b] || '').forEach((t) => { if (T.chord(t) && !seen.includes(t)) seen.push(t); }))); return seen; }
+function barChord(secId, barId) {
+  const x = secById(secId); if (!x) return '';
+  const ids = x.barIds || []; let k = ids.indexOf(barId);
+  while (k >= 0) { const ts = T.toks(x.chords?.[ids[k]] || '').filter((t) => T.chord(t)); if (ts.length) return ts[0]; k--; }
+  return '';
+}
+function paintHelper() {
+  const box = $('ihelp'); if (!box) return;
+  const kind = kindOf(S.tab), H = S.helper, s = song();
+  if (!H.open) { box.innerHTML = `<div class="ihh"><h2>Ayuda visual</h2><button type="button" class="sm" id="hopen">Mostrar</button></div>`; return; }
+  const tl = TUNINGS[kind], ti = tl ? tuningFor(kind) : 0, tuning = tl ? tl[ti][1] : null;
+  if (tuning && H.picks.length !== tuning.length) H.picks = Array(tuning.length).fill(null);
+  const chips = songChords().map((c) => `<button type="button" class="hc${c === H.chord ? ' on' : ''}" data-hc="${esc(c)}">${esc(c)}</button>`).join('');
+  box.innerHTML = `<div class="ihh"><h2>Ayuda visual · ${esc(S.tab)}</h2><button type="button" class="sm" id="hclose">Ocultar</button></div>
+    <div class="hrow"><label>Acorde <input id="hch" value="${esc(H.chord)}" placeholder="Toca un compás o escribe, ej. Am7" autocomplete="off" spellcheck="false"></label>
+      ${tl ? `<label>Afinación <select id="htun">${tl.map((t, i) => `<option value="${i}"${i === ti ? ' selected' : ''}>${esc(t[0])} (${esc(t[1].join(' '))})</option>`).join('')}</select></label>` : ''}
+      <label class="chk"><input type="checkbox" id="hsc"${H.showScale ? ' checked' : ''}> Escala de ${esc(s?.key || '')}</label>
+      <label>Ver <select id="hlb"><option value="nt"${H.labels === 'nt' ? ' selected' : ''}>Notas</option><option value="iv"${H.labels === 'iv' ? ' selected' : ''}>Intervalos</option></select></label></div>
+    ${chips ? `<div class="hchips">${chips}</div>` : ''}
+    <div id="hboard"></div>`;
+  paintBoard();
+}
+function paintBoard() {
+  const el = $('hboard'); if (!el) return;
+  const kind = kindOf(S.tab), H = S.helper, key = song()?.key || 'C', ct = chordTones(H.chord);
+  const tl = TUNINGS[kind], tuning = tl ? tl[tuningFor(kind)][1] : null;
+  const svg = kind === 'piano' ? pianoSVG({ ct, key, showScale: H.showScale, labels: H.labels, picks: H.keys })
+    : fretboardSVG({ tuning, ct, key, showScale: H.showScale, labels: H.labels, picks: H.picks, frets: kind === 'bajo' ? 12 : 15 });
+  const info = ct ? `<b>${esc(ct.sym)}:</b> ${ct.pcs.map((pc, i) => esc(T.nm(pc, key)) + ' <small>' + ['R', 'b2', '2', 'b3', '3', '4', 'b5', '5', '#5', '6', 'b7', '7'][ct.ivs[i]] + '</small>').join(' · ')}${ct.bass != null ? ' · bajo en ' + esc(T.nm(ct.bass, key)) : ''}` : (H.chord ? 'No reconozco ese acorde.' : 'Toca un compás para ver su acorde, o escribe uno.');
+  const txt = shapeText({ kind, tuning, picks: H.picks, keys: H.keys, key, ct });
+  el.innerHTML = `<p class="hinfo">${info}</p><div class="fbw">${svg}</div>
+    <div class="hpick"><span>${txt ? 'Tu selección: <b>' + esc(txt) + '</b>' : kind === 'piano' ? 'Toca teclas para armar un acorde.' : 'Toca trastes para armar un acorde (uno por cuerda; sin tocar = cuerda al aire apagada).'}</span>
+      ${txt ? '<button type="button" class="pri sm" id="hput">Anotar en el compás</button><button type="button" class="sm" id="hclr">Limpiar</button>' : ''}</div>`;
+}
+function bindHelper() {
+  const box = $('ihelp'); if (!box) return;
+  box.addEventListener('click', (e) => {
+    const H = S.helper, t = e.target;
+    if (t.id === 'hclose') { H.open = false; return paintHelper(); }
+    if (t.id === 'hopen') { H.open = true; return paintHelper(); }
+    if (t.dataset?.hc) { H.chord = t.dataset.hc; return paintHelper(); }
+    if (t.id === 'hclr') { H.picks = H.picks.map(() => null); H.keys = new Set(); return paintBoard(); }
+    if (t.id === 'hput') { const kind = kindOf(S.tab), tl = TUNINGS[kind]; const txt = shapeText({ kind, tuning: tl ? tl[tuningFor(kind)][1] : null, picks: H.picks, keys: H.keys, key: song()?.key || 'C', ct: chordTones(H.chord) });
+      if (!S.act.s || !S.act.b) return toast('Toca primero el compás donde quieres anotarlo'); insertPartText(txt); return; }
+    const hit = t.closest && t.closest('.hit'); if (!hit) return;
+    if (hit.dataset.k != null) { const k = +hit.dataset.k; H.keys.has(k) ? H.keys.delete(k) : H.keys.add(k); return paintBoard(); }
+    const st = +hit.dataset.st, fr = +hit.dataset.fr; H.picks[st] = H.picks[st] === fr ? null : fr; paintBoard();
+  });
+  box.addEventListener('input', (e) => { if (e.target.id === 'hch') { S.helper.chord = e.target.value.trim(); app.querySelectorAll('.hc').forEach((b) => b.classList.toggle('on', b.dataset.hc === S.helper.chord)); paintBoard(); } });
+  box.addEventListener('change', (e) => { const t = e.target, H = S.helper;
+    if (t.id === 'htun') { try { localStorage.setItem('cn-tun-' + kindOf(S.tab), t.value); } catch (er) {} H.picks = []; paintHelper(); }
+    if (t.id === 'hsc') { H.showScale = t.checked; paintBoard(); }
+    if (t.id === 'hlb') { H.labels = t.value; paintBoard(); } });
+}
+
 // ---------- acciones de la canción ----------
 function insertPartText(txt) {
   const x = S.secs.find((z) => z.id === S.act.s) || S.secs[0]; if (!x) return;
@@ -542,7 +602,8 @@ function bindSong() {
     a = Math.max(1, Math.min(a, n)); b = Math.max(a, Math.min(b, n));
     const patch = { repFrom: a === 1 ? '' : a, repTo: b === n ? '' : b }; Object.assign(x, patch);
     S.store.updateSection(S.bandId, S.songId, x.id, patch).catch(failed); touchSong(); renderSong(false); });
-  sheet.addEventListener('focusin', (e) => { const t = e.target, se = t.closest('.sec'); if (t.dataset.b) S.act = { s: t.dataset.s, b: t.dataset.b }; else if (se) S.act = { s: se.dataset.s, b: S.act.s === se.dataset.s ? S.act.b : null }; if (se) presence(se.dataset.s); });
+  bindHelper();
+  sheet.addEventListener('focusin', (e) => { const t = e.target, se = t.closest('.sec'); if (t.classList.contains('pn') && $('ihelp')) { const c = barChord(t.dataset.s, t.dataset.b); if (c && c !== S.helper.chord) { S.helper.chord = c; paintHelper(); } } if (t.dataset.b) S.act = { s: t.dataset.s, b: t.dataset.b }; else if (se) S.act = { s: se.dataset.s, b: S.act.s === se.dataset.s ? S.act.b : null }; if (se) presence(se.dataset.s); });
   sheet.addEventListener('focusout', (e) => { const t = e.target;
     if (t.classList.contains('pn') || t.dataset.pf) { const se = t.closest('.sec'); flushParts((q) => q.secId === se?.dataset.s); return; }
     for (const [k, p] of pending) { if ((t.dataset.b && k.endsWith('chords.' + t.dataset.b)) || (t.dataset.f && k.endsWith('|' + t.dataset.f)) || (map[t.id] && k === 'song|' + map[t.id])) { clearTimeout(p.timer); pending.delete(k); const [id, f] = k.split('|'); (id === 'song' ? S.store.updateSong(S.bandId, S.songId, { [f]: p.value }) : S.store.updateSection(S.bandId, S.songId, id, { [f]: p.value })).catch(failed); if (id !== 'song' && f.startsWith('chords.')) markReview(id, [f.slice(7)]); } } });

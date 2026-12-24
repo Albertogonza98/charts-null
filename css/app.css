@@ -176,3 +176,39 @@ body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador
 .rng{font-size:14px;color:var(--mut);display:flex;align-items:center;gap:4px}
 .rng .num{width:58px;min-height:40px;border:1px solid var(--soft);border-radius:4px;background:var(--paper);color:var(--ink);padding:4px 6px;font-size:16px}
 .xr{position:absolute;right:-1px;top:-2px;transform:translateX(100%);font:700 13px Kalam,cursive;background:var(--paper);padding:0 3px;z-index:1}
+
+/* Ayuda visual */
+.ihelp{margin-bottom:14px}
+.ihh{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.ihh h2{margin:0}
+.hrow{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:10px 0 6px;font-size:14px;color:var(--mut)}
+.hrow label{display:flex;align-items:center;gap:6px}
+.hrow input:not([type]),.hrow select{min-height:40px;border:1px solid var(--soft);border-radius:4px;background:var(--paper);color:var(--ink);padding:4px 8px;font-size:16px}
+#hch{width:150px;font-family:Kalam,cursive;font-weight:700}
+.hchips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 6px}
+.hc{min-height:36px;padding:0 10px;font:700 16px Kalam,cursive;border:1px solid var(--soft);background:var(--chip)}
+.hc.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.hinfo{margin:6px 0;font-size:15px}
+.hinfo small{color:var(--mut);font-weight:600}
+.fbw{overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch}
+.fbw svg{display:block;max-width:none}
+.hpick{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;font-size:14px;color:var(--mut)}
+.hpick b{color:var(--ink);font-family:Kalam,cursive;font-size:17px}
+.fb .fr{stroke:var(--mut);stroke-width:1.5}
+.fb .nut{stroke:var(--ink);stroke-width:5}
+.fb .st{stroke:var(--ink);opacity:.75}
+.fb .inl{fill:var(--soft)}
+.fb .tun{font:700 13px Archivo,sans-serif;fill:var(--ink);text-anchor:end}
+.fn2{font:600 11px Archivo,sans-serif;fill:var(--mut);text-anchor:middle}
+.tn{fill:var(--red)}
+.rt{fill:light-dark(#7a0e05,#ffb0a6)}
+.pk0{fill:#1d6fd6}
+.pk{stroke:#1d6fd6;stroke-width:3}
+.lb{font:700 10px Archivo,sans-serif;fill:#fff;text-anchor:middle;pointer-events:none}
+.rt+.lb{fill:light-dark(#fff,#3a0702)}
+.sc{fill:var(--mut);opacity:.55;pointer-events:none}
+.fb circle,.pno circle{pointer-events:none}
+.hit{fill:transparent;cursor:pointer}
+.pno .wk.hit{fill:#fbfbfb;stroke:#222;stroke-width:1}
+.pno .bk.hit{fill:#1a1a1a}
+.pno .scb{fill:#cfcfcf}

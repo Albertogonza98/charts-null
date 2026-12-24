@@ -6,6 +6,8 @@ Charts musicales de la banda, editados entre todos desde el celular. Cada canci�
 
 **Etapa 2:** partes por instrumento. Cada canción tiene una pestaña por instrumento de la banda (General, Batería, Guitarra, Bajo, Voz, Teclados y los que agreguen). En cada parte se escribe lo de ese instrumento en cada compás (fill, hits, riff, voicing), notas por sección y una tablatura opcional. Las notas van ligadas al compás del General: si se mueve, se mueven con él; si un acorde cambia, el compás se marca para revisar; si se borra, la nota pasa a "Sin compás". El PDF y el texto salen por parte.
 
+**Ayuda visual para componer:** en las partes de guitarra, bajo y teclados aparece un diapasón (con afinaciones como Drop D, medio tono abajo, 7 cuerdas, bajo de 4, 5 y 6 cuerdas) o un teclado de dos octavas. Muestra las notas del acorde del compás activo, con su raíz e intervalos, y la escala del tono. Tocando trastes o teclas armas un acorde y lo anotas en el compás, por ejemplo `Cmaj7 (x32000)`.
+
 **Siguientes etapas:** modo escenario y setlists, historial de versiones.
 
 ## Cómo se escribe un compás
