@@ -6,6 +6,8 @@ import { makeStore, newId, DEFAULT_INSTRUMENTS, getField, setField } from './sto
 import { CONFIG } from './firebase-config.js';
 import { TUNINGS, kindOf, chordTones, fretboardSVG, pianoSVG, shapeText } from './instruments.js';
 import { play, stringMidis, keyMidi, chordMidis } from './sound.js';
+import * as RF from './riff.js';
+import { riffTabHTML, playRiff, stopRiff, openRiffEditor, closeRiffEditor, riffEditorOpen, showDiv } from './riffed.js';
 
 const $ = (i) => document.getElementById(i);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -14,9 +16,9 @@ const LET = (i) => String.fromCharCode(65 + (i % 26));
 
 const S = {
   store: null, user: null, bands: [], bandId: null, songs: [], songId: null, secs: [], pres: [],
-  view: 'load', tab: 'General', parts: [], helper: { chord: '', picks: [], keys: new Set(), showScale: true, labels: 'nt', open: true, sound: (() => { try { return localStorage.getItem('cn-snd') !== '0'; } catch (e) { return true; } })() }, nums: false, sev: false, act: { s: null, b: null }, joinCode: null, joinInv: null,
+  view: 'load', tab: 'General', parts: [], riffs: [], helper: { chord: '', picks: [], keys: new Set(), showScale: true, labels: 'nt', open: true, sound: (() => { try { return localStorage.getItem('cn-snd') !== '0'; } catch (e) { return true; } })() }, nums: false, sev: false, act: { s: null, b: null }, joinCode: null, joinInv: null,
 };
-const U = { bands: null, songs: null, secs: null, pres: null, parts: null };
+const U = { bands: null, songs: null, secs: null, pres: null, parts: null, riffs: null };
 const pending = new Map();
 const undoStack = [];
 let anT, presT = {}, touchT = 0, renderedSig = '';
@@ -72,6 +74,93 @@ function writePart(secId, field, value, delay = 450, record = true, inst = S.tab
   pendingParts.set(k, { value, timer: setTimeout(run, delay), id, inst, secId, field });
 }
 function flushParts(match) { for (const [k, q] of pendingParts) { if (match && !match(q)) continue; clearTimeout(q.timer); pendingParts.delete(k); S.store.updatePart(S.bandId, S.songId, q.id, { inst: q.inst, sec: q.secId, [q.field]: q.value }).catch(failed); } }
+// ---------- riffs ----------
+// Un riff se escribe una vez por instrumento y canción, y los compases de la parte lo nombran en su texto.
+const riffKind = () => { const k = kindOf(S.tab); return k === 'guitarra' || k === 'bajo' ? k : null; };
+const riffsOf = (inst) => S.riffs.filter((r) => r.inst === inst).sort((a, b) => a.order - b.order || String(a.id).localeCompare(String(b.id)));
+const pendingRiffs = new Map();
+let rfPlay = null, rfMore = null; // riff que está sonando ('<id>', o '<id>|2' con las dos voces) y riff con su renglón de nombre abierto
+// Guarda un campo entero de un riff, como writePart: se ve al instante, se manda con retraso y lo pendiente se vuelve a poner
+// sobre lo que llegue de la base. No entra al deshacer de la hoja: el editor de riffs tiene el suyo.
+function writeRiff(id, field, value, delay = 450) {
+  const r = S.riffs.find((x) => x.id === id); if (!r) return;
+  if (value && value.__del) delete r[field]; else r[field] = value;
+  const k = id + '|' + field, q = pendingRiffs.get(k);
+  if (q) clearTimeout(q.timer);
+  const run = () => { pendingRiffs.delete(k); S.store.updateRiff(S.bandId, S.songId, id, { [field]: value, updatedBy: S.user.name, updatedAt: Date.now() }).catch(failed); touchSong(); };
+  if (!delay) return run();
+  pendingRiffs.set(k, { id, field, value, timer: setTimeout(run, delay) });
+}
+function flushRiffs() { for (const [k, q] of pendingRiffs) { clearTimeout(q.timer); pendingRiffs.delete(k); S.store.updateRiff(S.bandId, S.songId, q.id, { [q.field]: q.value, updatedBy: S.user.name, updatedAt: Date.now() }).catch(failed); } }
+function onRiffs(list) {
+  for (const r of list) for (const q of pendingRiffs.values()) if (q.id === r.id) { if (q.value && q.value.__del) delete r[q.field]; else r[q.field] = q.value; }
+  S.riffs = list;
+  // El editor trabaja sobre su copia: lo que llegue no la pisa (gana el último que guarda). Si el riff ya no existe, se cierra.
+  const open = riffEditorOpen();
+  if (open && !list.some((r) => r.id === open)) { closeRiffEditor(); toast('Alguien borró este riff'); }
+  if (S.view === 'song') { paintRiffs(); paintChips(); }
+}
+function paintRiffs() {
+  const box = $('riffs'), kind = riffKind(); if (!box || !kind) return;
+  const fe = document.activeElement;
+  if (fe && fe.tagName === 'INPUT' && box.contains(fe)) return; // no repintar mientras se escribe un nombre
+  const list = riffsOf(S.tab);
+  box.innerHTML = `<div class="rfhd"><h2>Riffs de ${esc(S.tab)}</h2><button type="button" id="rfnew">+ Nuevo riff</button></div>` + (list.length ? list.map((r) => {
+    const cells = RF.notesToCells(r.notes), d = { tuning: r.tuning, bars: r.bars, div: showDiv(r.div, cells) }, h2 = r.harm ? RF.harmCells(cells, stringMidis(kind, r.tuning), r.harm) : null;
+    return `<div class="rfitem" data-rf="${esc(r.id)}"><div class="rfmeta"><b>${esc(r.name)}</b><small>${esc(r.bars)} ${r.bars === 1 ? 'compás' : 'compases'} · afinación ${esc(r.tuning.join(' '))}</small><span class="sp"></span>
+      <button type="button" class="sm" data-rfa="play">${rfPlay === r.id ? '■ Parar' : '▶ Oír'}</button>${h2 ? `<button type="button" class="sm" data-rfa="both">${rfPlay === r.id + '|2' ? '■ Parar' : '▶ Oír las dos'}</button>` : ''}
+      <button type="button" class="sm" data-rfa="edit">Editar</button><button type="button" class="sm" data-rfa="more" aria-expanded="${rfMore === r.id}" aria-label="Cambiar el nombre o borrar ${esc(r.name)}">···</button></div>
+      ${rfMore === r.id ? `<div class="rfmore"><input maxlength="40" value="${esc(r.name)}" aria-label="Nombre del riff" autocomplete="off"><button type="button" class="sm" data-rfa="rename">Guardar nombre</button><button type="button" class="sm ghost" data-rfa="del">Borrar</button></div>` : ''}
+      <div class="tabs2">${riffTabHTML(d, cells)}</div>
+      ${h2 ? `<p class="rfv2">Segunda voz: ${esc(RF.harmLabel(r.harm))}${h2.miss ? ' · ' + esc(h2.miss) + ' nota(s) fuera del brazo' : ''}</p><div class="tabs2">${riffTabHTML(d, h2.cells, true)}</div>` : ''}</div>`; }).join('')
+    : '<p>Todavía no hay riffs. Un riff se escribe una vez y se nombra en los compases donde va.</p>');
+}
+// Indicaciones de la parte: en guitarra y bajo, los nombres de sus riffs van en lugar de los "RIFF A" y "RIFF B" fijos.
+function partChips() { const base = PCHIPS[S.tab] || ['ENTRA', 'TACET', 'SOLO', 'UNÍSONO']; return riffKind() ? [...riffsOf(S.tab).map((r) => r.name), ...base.filter((c) => !/^RIFF [A-Z]$/.test(c))] : base; }
+function paintChips() { const el = $('pchips'); if (el) el.innerHTML = partChips().map((c) => `<button type="button" data-pchip="${esc(c)}">${esc(c)}</button>`).join(''); }
+function hearRiff(r, both) {
+  const kind = riffKind(), tag = r.id + (both ? '|2' : ''); if (!kind) return;
+  if (rfPlay === tag) return stopRiff();
+  const cells = RF.notesToCells(r.notes), c2 = both && r.harm ? RF.harmCells(cells, stringMidis(kind, r.tuning), r.harm).cells : null;
+  if (!Object.keys(cells).length) return toast('Este riff todavía no tiene ritmo: ábrelo con Editar');
+  playRiff({ kind, tuning: r.tuning, tempo: song()?.tempo, bars: r.bars, src: () => ({ cells, cells2: c2, loop: false, click: false }), onEnd: () => { rfPlay = null; paintRiffs(); } });
+  rfPlay = tag; paintRiffs();
+}
+function editRiff(r) {
+  const kind = riffKind(); if (!kind) return;
+  stopRiff();
+  openRiffEditor({ riff: r, kind, tempo: song()?.tempo, key: song()?.key || 'C', save: (f, v) => writeRiff(r.id, f, v), onClose: () => { flushRiffs(); paintRiffs(); } });
+}
+function newRiff() {
+  const kind = riffKind(); if (!kind) return;
+  const mine = riffsOf(S.tab), t = (TUNINGS[kind][tuningFor(kind)] || TUNINGS[kind][0])[1];
+  const data = { inst: S.tab, name: RF.riffName(mine.map((x) => x.name)), order: (mine.length ? mine[mine.length - 1].order : 0) + 1000, tuning: t.slice(), bars: 2, div: 8, steps: [], notes: [], updatedBy: S.user.name, updatedAt: Date.now() };
+  const r = { id: newId(), ...data };
+  S.riffs.push(r); S.store.createRiff(S.bandId, S.songId, r.id, data).catch(failed); touchSong();
+  paintRiffs(); paintChips(); editRiff(r);
+}
+function riffClick(e) {
+  const b = e.target.closest('button'); if (!b || !b.closest('#riffs')) return;
+  if (b.id === 'rfnew') return newRiff();
+  const it = b.closest('[data-rf]'), r = it && S.riffs.find((x) => x.id === it.dataset.rf), a = b.dataset.rfa; if (!r || !a) return;
+  if (a === 'play' || a === 'both') return hearRiff(r, a === 'both');
+  if (a === 'edit') return editRiff(r);
+  if (a === 'more') { rfMore = rfMore === r.id ? null : r.id; paintRiffs(); return; }
+  if (a === 'rename') {
+    const v = it.querySelector('.rfmore input').value.trim().slice(0, 40);
+    if (v && v !== r.name) { if (riffsOf(S.tab).some((x) => x.id !== r.id && x.name.toUpperCase() === v.toUpperCase())) return toast('Ya hay un riff con ese nombre'); writeRiff(r.id, 'name', v, 0); }
+    rfMore = null; document.activeElement?.blur(); paintRiffs(); paintChips(); return;
+  }
+  if (a === 'del') {
+    if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = '¿Seguro?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Borrar'; } }, 3000); return; }
+    if (rfPlay && rfPlay.split('|')[0] === r.id) stopRiff();
+    for (const [k, q] of pendingRiffs) if (q.id === r.id) { clearTimeout(q.timer); pendingRiffs.delete(k); }
+    S.riffs = S.riffs.filter((x) => x.id !== r.id); rfMore = null;
+    S.store.deleteRiff(S.bandId, S.songId, r.id).catch(failed); touchSong();
+    paintRiffs(); paintChips();
+  }
+}
+function riffKey(e) { if (e.key === 'Enter' && e.target instanceof Element && e.target.matches('#riffs .rfmore input')) { e.preventDefault(); e.target.parentNode.querySelector('[data-rfa="rename"]').click(); } }
 // Cuando cambia un acorde del general, las partes con algo en ese compás quedan por revisar.
 function markReview(secId, barIds) {
   S.parts.filter((p) => p.sec === secId).forEach((p) => {
@@ -131,7 +220,7 @@ function writeSong(field, value, delay = 450, record = true) {
   if (!delay) return run();
   pending.set(k, { value, timer: setTimeout(run, delay) });
 }
-function flushAll() { flushParts(); for (const [k, p] of pending) { clearTimeout(p.timer); pending.delete(k); const [id, f] = k.split('|'); if (id === 'song') S.store.updateSong(S.bandId, S.songId, { [f]: p.value }).catch(failed); else S.store.updateSection(S.bandId, S.songId, id, { [f]: p.value }).catch(failed); } }
+function flushAll() { flushParts(); flushRiffs(); for (const [k, p] of pending) { clearTimeout(p.timer); pending.delete(k); const [id, f] = k.split('|'); if (id === 'song') S.store.updateSong(S.bandId, S.songId, { [f]: p.value }).catch(failed); else S.store.updateSection(S.bandId, S.songId, id, { [f]: p.value }).catch(failed); } }
 function touchSong() { if (Date.now() - touchT < 20000) return; touchT = Date.now(); S.store.updateSong(S.bandId, S.songId, { updatedBy: S.user.name, updatedAt: Date.now() }).catch(() => {}); }
 function failed(e) { console.warn(e); toast('No se pudo guardar: revisa tu conexión o permisos'); }
 function pushUndo(e) { const last = undoStack[undoStack.length - 1]; if (last && last.t === e.t && last.secId === e.secId && last.field === e.field && Date.now() - last.at < 1200) { last.at = Date.now(); return; } e.at = Date.now(); undoStack.push(e); if (undoStack.length > 100) undoStack.shift(); }
@@ -280,6 +369,7 @@ function openSong(id) {
     U.secs = S.store.watchSections(S.bandId, id, onSecs, () => toast('No se pudo abrir la canción'));
     U.pres = S.store.watchPresence(S.bandId, id, (p) => { S.pres = p; paintPresence(); });
     U.parts = S.store.watchParts(S.bandId, id, onParts, () => toast('No se pudieron leer las partes'));
+    U.riffs = S.store.watchRiffs(S.bandId, id, onRiffs, () => toast('No se pudieron leer los riffs'));
   }
   S.view = 'song';
   if (!song()) {
@@ -289,7 +379,7 @@ function openSong(id) {
   }
   renderSong(false);
 }
-function closeSong() { if (!S.songId) return; flushAll(); U.secs && U.secs(); U.pres && U.pres(); U.parts && U.parts(); U.secs = U.pres = U.parts = null; S.songId = null; S.secs = []; S.pres = []; S.parts = []; }
+function closeSong() { if (!S.songId) return; closeRiffEditor(); stopRiff(); flushAll(); U.secs && U.secs(); U.pres && U.pres(); U.parts && U.parts(); U.riffs && U.riffs(); U.secs = U.pres = U.parts = U.riffs = null; S.songId = null; S.secs = []; S.pres = []; S.parts = []; S.riffs = []; rfPlay = rfMore = null; }
 const sigOf = (secs) => secs.map((s) => [s.id, s.order, (s.barIds || []).join(','), s.repeat, s.repFrom || '', s.repTo || ''].join(':')).join('|');
 function onSecs(list) {
   list.sort((a, b) => (a.order || 0) - (b.order || 0));
@@ -322,7 +412,7 @@ function renderSong(keepFocus) {
     <div class="wrap"><section class="sheet${part ? ' partv' : ''}" id="sheet">${sheetHTML(s)}</section><aside class="side" id="side"></aside></div>
     <p class="note">${part ? `Parte de ${esc(S.tab)}: escribe en cada compás lo que toca tu instrumento (fill, hits, riff, voicing). Los acordes y la forma vienen del General; si alguien cambia un acorde donde tienes algo escrito, el compás se marca para revisar.` : 'Cada compás es una casilla: escribe acordes separados por espacio. <b>%</b> repite el compás, <b>/</b> es un tiempo, <b>N.C.</b> sin acorde, <b>^</b> calderón, <b>[1.</b> y <b>[2.</b> marcan primer y segundo final, <b>(7/8)</b> cambia el compás.'}</p>`, false);
   renderedSig = sigOf(S.secs);
-  bindSong(); renderSide(); forma(); analyze(); paintPresence(); paintHelper(); app.querySelectorAll('.pn').forEach(fitPn);
+  bindSong(); renderSide(); forma(); analyze(); paintPresence(); paintHelper(); paintRiffs(); app.querySelectorAll('.pn').forEach(fitPn);
   if (fk) { const el = app.querySelector(fk); if (el) { el.focus(); try { if (pos != null) el.setSelectionRange(pos, pos); } catch (e) {} } }
 }
 function sheetHTML(s) {
@@ -334,7 +424,7 @@ function sheetHTML(s) {
     : `<div class="hd"><input id="t" value="${esc(s.title)}" aria-label="Título" placeholder="Título"><input id="ver" value="${esc(s.version)}" aria-label="Versión" placeholder="v1">
     <div class="meta"><label>Tempo ♩ = <input id="tempo" inputmode="numeric" value="${esc(s.tempo)}"></label><label>Compás <input id="meter" value="${esc(s.meter)}"></label>
     <label>Tono <select id="key">${keyOpts}</select></label><label>Feel <input id="feel" value="${esc(s.feel)}"></label></div></div>`;
-  return `${head}<div id="forma"></div><div id="secs">${S.secs.map((x, i) => (part ? secPartHTML : secHTML)(s, x, i, i === S.secs.length - 1)).join('')}</div>
+  return `${head}<div id="forma"></div>${part && riffKind() ? '<div class="box rf rflist" id="riffs"></div>' : ''}<div id="secs">${S.secs.map((x, i) => (part ? secPartHTML : secHTML)(s, x, i, i === S.secs.length - 1)).join('')}</div>
     ${part ? '' : '<button class="add" type="button" data-a="addsec">+ Agregar sección</button>'}`;
 }
 function barClasses(x, k, j, segLen, isLast) {
@@ -396,9 +486,8 @@ function renderSide() {
       <div class="chips pal">${pal.map((x) => `<button type="button" data-ins="${esc(x.sym)}"><b>${esc(x.sym)}</b><small>${esc(x.rom)} · ${esc(T.FN[x.f])}</small></button>`).join('')}</div>
       <label class="chk"><input type="checkbox" id="sev"${S.sev ? ' checked' : ''}> Con séptimas</label></div>`;
   if (part) {
-    const chips = PCHIPS[S.tab] || ['ENTRA', 'TACET', 'SOLO', 'UNÍSONO'];
     side.innerHTML = `<div class="box"><h2>Indicaciones de ${esc(S.tab)}</h2><p>Se agregan al compás activo.</p>
-      <div class="chips dr">${chips.map((c) => `<button type="button" data-pchip="${esc(c)}">${esc(c)}</button>`).join('')}</div></div>
+      <div class="chips dr" id="pchips">${partChips().map((c) => `<button type="button" data-pchip="${esc(c)}">${esc(c)}</button>`).join('')}</div></div>
       <div class="box"><h2>Por revisar</h2><ul id="prv" class="plist"></ul></div>
       <div class="box"><h2>Sin compás</h2><p>Notas de compases o secciones que se borraron en el General.</p><ul id="orph" class="plist"></ul></div>
       <div class="box hbox" id="hact"></div>${tone}`;
@@ -691,6 +780,7 @@ function bindSong() {
     for (const [k, p] of pending) { if ((t.dataset.b && k.endsWith('chords.' + t.dataset.b)) || (t.dataset.f && k.endsWith('|' + t.dataset.f)) || (map[t.id] && k === 'song|' + map[t.id])) { clearTimeout(p.timer); pending.delete(k); const [id, f] = k.split('|'); (id === 'song' ? S.store.updateSong(S.bandId, S.songId, { [f]: p.value }) : S.store.updateSection(S.bandId, S.songId, id, { [f]: p.value })).catch(failed); if (id !== 'song' && f.startsWith('chords.')) markReview(id, [f.slice(7)]); } } });
   sheet.addEventListener('keydown', (e) => { const t = e.target; if (!(t.classList.contains('ch') || t.classList.contains('pn')) || e.key !== 'Enter') return; e.preventDefault(); const all = [...app.querySelectorAll('.ch,.pn')], k = all.indexOf(t); if (all[k + 1]) all[k + 1].focus(); });
   const okBar = (v) => { const [sid, bid] = v.split('|'); writePart(sid, 'review.' + bid, { __del: 1 }, 0, false); const el = app.querySelector(`.pn[data-s="${sid}"][data-b="${bid}"]`); if (el) el.parentNode.classList.remove('rv'); paintPartSide(); };
+  sheet.addEventListener('click', riffClick); sheet.addEventListener('keydown', riffKey);
   sheet.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a;
     if (b.dataset.ok) return okBar(b.dataset.ok);
     if (a === 'addsec') { const o = (S.secs[S.secs.length - 1]?.order || 0) + 1000; S.store.addSection(S.bandId, S.songId, secData(o, 'Sección', 4)).catch(failed); return; }

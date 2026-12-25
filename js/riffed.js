@@ -1,0 +1,639 @@
+// Riffs en pantalla: la tablatura de solo lectura, la reproducción y el editor (pisadas, grabar el ritmo, resultado, segunda voz).
+// Este módulo toca el DOM y el audio; la lógica (limpieza, análisis de la toma, mover, pegar, segunda voz) está en riff.js.
+import { play, stringMidis } from './sound.js';
+import { TUNINGS } from './instruments.js';
+import * as RF from './riff.js';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const LAB = (x) => (x % 4 === 0 ? x / 4 + 1 : x % 4 === 2 ? '+' : '·');
+export const clampTempo = (t) => Math.max(40, Math.min(240, Math.round(+t) || 100));
+// Casillas por compás con que se dibuja un riff: las suyas, o 16 si alguna nota cae entre corcheas.
+export const showDiv = (div, cells) => (Object.keys(cells).some((k) => +k.split(',')[0] % 2) ? 16 : div);
+
+// ---------- tablatura de solo lectura ----------
+// Un bloque por compás. v2 la pinta como segunda voz.
+export function riffTabHTML({ tuning, bars, div }, cells, v2) {
+  const n = tuning.length, st = 16 / div;
+  let h = '';
+  for (let b = 0; b < bars; b++) {
+    h += `<div class="tb"><div class="tg" style="grid-template-columns:24px repeat(${esc(div)},minmax(18px,1fr))"><span class="sn sn0"></span>`;
+    for (let i = 0; i < div; i++) { const x = i * st; h += `<span class="bt ro${x % 4 === 0 ? ' on' : ''}" data-rp="${esc(b * 16 + x)}">${esc(LAB(x))}</span>`; }
+    for (let s = n - 1; s >= 0; s--) {
+      h += `<span class="sn">${esc(tuning[s])}</span>`;
+      for (let i = 0; i < div; i++) { const x = i * st, v = cells[(b * 16 + x) + ',' + s]; h += `<span class="c ro${v2 ? ' v2' : ''}${x % 4 === 0 && i ? ' q' : ''}${v != null ? ' has' : ''}" data-hp="${esc(b * 16 + x)}" data-hs="${esc(s)}">${v != null ? '<span>' + esc(+v) + '</span>' : ''}</span>`; }
+    }
+    h += '</div></div>';
+  }
+  return h;
+}
+
+// ---------- audio propio: clic y nota guía ----------
+let ac = null;
+function ensureAc() {
+  const C = window.AudioContext || window.webkitAudioContext;
+  if (!ac && C) { try { ac = new C({ latencyHint: 'interactive' }); } catch (e) { ac = new C(); } }
+  if (ac && ac.state !== 'running') ac.resume().catch(() => {});
+  return ac;
+}
+function blip(at, f, vol, len, type) {
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = type || 'sine'; o.frequency.value = f;
+  g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(vol, at + 0.002); g.gain.exponentialRampToValueAtTime(0.0001, at + len);
+  o.connect(g).connect(ac.destination); o.start(at); o.stop(at + len + 0.01);
+  return o;
+}
+const clickAt = (at, accent, vol) => blip(at, accent ? 1900 : 1250, vol || 0.9, 0.04);
+const guideAt = (at, vol) => blip(at, 220, vol || 0.3, 0.08, 'triangle');
+const acOn = () => ac && ac.state === 'running';
+
+// ---------- reproducción ----------
+// Suena un riff a la vez. src() da lo que suena en este momento: {cells, cells2, loop, click}; así el editor puede cambiar
+// las notas mientras suena. Regresa la función que lo detiene.
+let now = null;
+export function stopRiff() { const p = now; if (!p) return; now = null; clearTimeout(p.timer); if (p.onEnd) p.onEnd(); }
+export function playRiff({ kind, tuning, tempo, bars, src, onStep, onEnd }) {
+  stopRiff();
+  const sm = stringMidis(kind, tuning), total = bars * 16, ms = 60000 / clampTempo(tempo) / 4, me = { timer: 0, onEnd }, t0 = performance.now();
+  let step = 0;
+  ensureAc();
+  const tick = () => {
+    if (now !== me) return;
+    const p = step % total, q = src(), notes = [];
+    for (let s = 0; s < sm.length; s++) {
+      const v = q.cells ? q.cells[p + ',' + s] : null, w = q.cells2 ? q.cells2[p + ',' + s] : null;
+      if (v != null) notes.push(sm[s] + v);
+      if (w != null) notes.push(sm[s] + w);
+    }
+    notes.sort((x, y) => x - y);
+    if (q.click && p % 4 === 0 && acOn()) clickAt(ac.currentTime + 0.03, p % 16 === 0, 0.45); // 0.03: lo mismo que tarda en sonar la guitarra
+    if (notes.length) play(kind, notes, notes.length > 1 ? 0.012 : 0);
+    if (onStep) onStep(p);
+    step++;
+    if (step >= total && !q.loop) { me.timer = setTimeout(() => { if (now === me) stopRiff(); }, ms * 4); return; }
+    me.timer = setTimeout(tick, Math.max(0, t0 + step * ms - performance.now()));
+  };
+  now = me; tick();
+  return stopRiff;
+}
+
+// ---------- editor ----------
+const PREF = 'cn-riffed';
+function loadPrefs() {
+  let p = {};
+  try { p = JSON.parse(localStorage.getItem(PREF)) || {}; } catch (e) { p = {}; }
+  return { fb: ['guia', 'escrito', 'nada'].includes(p.fb) ? p.fb : 'guia', multi: p.multi !== false, click: p.click !== false, loop: p.loop !== false, mix: ['both', 'harm', 'orig'].includes(p.mix) ? p.mix : 'both' };
+}
+const TAPTXT = 'Aquí se toca el ritmo', MAXMSG = 'Este riff ya tiene el máximo de pisadas para su duración.';
+const COUNT = 4, MAXBARS = 8, MAXPASS = 12;
+let ED = null, clip = null; // el editor abierto; lo copiado (sirve entre riffs)
+export const riffEditorOpen = () => (ED ? ED.id : null);
+export function closeRiffEditor() { if (ED) ED.close(); }
+
+// Abre el editor de un riff sobre la vista de la canción. save(campo, valor) se llama después de cada cambio, una vez por campo
+// que cambió (steps, notes, bars, div, tuning, harm; harm apagada llega como {__del: 1}).
+export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
+  if (ED) ED.close();
+  const P = loadPrefs();
+  const savePrefs = () => { try { localStorage.setItem(PREF, JSON.stringify(P)); } catch (e) {} };
+  const R = { tuning: riff.tuning.slice(), bars: riff.bars, div: riff.div, steps: riff.steps.map((x) => ({ ...x })), cells: RF.notesToCells(riff.notes),
+    harm: riff.harm ? { ...riff.harm } : RF.harmDefault(key), hand: riff.steps.length, tempo: clampTempo(tempo), take: null, passes: null, best: 0, pick: 0, log: null };
+  const root = document.createElement('div');
+  root.className = 'rf rfed'; root.id = 'riffed'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', 'Editor de riff');
+  root.innerHTML = `<div class="rfin">
+  <header class="rfh"><h2>${esc(riff.name)}</h2><span class="sp"></span><button type="button" class="pri" id="re-done">Listo</button></header>
+  <p id="re-msg" role="status"></p>
+  <div class="ctl">
+    <label>Afinación <select id="re-tun"></select></label>
+    <button type="button" id="re-undo">Deshacer</button>
+    <button type="button" id="re-clear">Limpiar todo</button>
+  </div>
+
+  <h3>1. Escribe las pisadas <small>en orden, sin pensar en el tiempo</small></h3>
+  <div id="re-steps"></div>
+  <div class="ctl">
+    <button type="button" id="re-sins">Insertar hueco aquí</button>
+    <button type="button" id="re-sdel">Quitar esta pisada</button>
+    <button type="button" id="re-sml">◀ Mover pisada</button>
+    <button type="button" id="re-smr">Mover pisada ▶</button>
+  </div>
+  <div class="ctl">
+    <button type="button" id="re-cps">Copiar pisada o tramo</button>
+    <button type="button" id="re-cpsn">Copiar solo la nota</button>
+    <button type="button" id="re-pss">Pegar aquí</button>
+  </div>
+  <p class="help">Para mover: arrastra una pisada a su lugar. Para mover varias, arrastra sobre los números de arriba para seleccionar el tramo y luego arrastra el tramo. Los botones actúan sobre el tramo si hay uno.</p>
+  <div id="re-pad" class="pad"></div>
+
+  <h3>2. Graba el ritmo <small>toca una vez por cada pisada, sobre el clic</small></h3>
+  <div class="ctl">
+    <button type="button" class="pri" id="re-rec">● Grabar ritmo</button>
+    <label>Tempo <input type="number" id="re-tempo" min="40" max="240"></label>
+    <button type="button" id="re-tt">Tap tempo</button>
+    <label>El riff dura <select id="re-bars"><option>1</option><option>2</option><option>4</option><option>8</option></select> compases</label>
+    <label>Al tocar suena <select id="re-fb"><option value="guia">una nota guía</option><option value="escrito">lo que está escrito</option><option value="nada">nada</option></select></label>
+    <label><input type="checkbox" id="re-multi"> Seguir grabando repeticiones</label>
+  </div>
+  <button type="button" id="re-tapz" class="tapz"></button>
+
+  <h3>3. Así quedó <small>se puede corregir a mano</small></h3>
+  <div class="ctl">
+    <button type="button" class="pri" id="re-play">▶ Oír el resultado</button>
+    <button type="button" id="re-ptake">▶ Oír mi toma tal cual</button>
+    <label><input type="checkbox" id="re-click"> Con clic</label>
+    <label><input type="checkbox" id="re-loop"> Repetir</label>
+    <label>Casillas por compás <select id="re-div"><option value="8">8</option><option value="16">16</option></select></label>
+  </div>
+  <div class="ctl">
+    <label>Mover una casilla (todo, o el tramo seleccionado)</label>
+    <button type="button" id="re-shl" aria-label="Mover todo una casilla antes">◀ antes</button>
+    <button type="button" id="re-shr" aria-label="Mover todo una casilla después">después ▶</button>
+    <button type="button" id="re-sh0">Poner la primera nota en el 1</button>
+  </div>
+  <div class="ctl">
+    <button type="button" id="re-cpt">Copiar tiempo o tramo</button>
+    <button type="button" id="re-cptn">Copiar solo la nota</button>
+    <button type="button" id="re-pst">Pegar aquí</button>
+  </div>
+  <p class="help">Para acomodar en el tiempo: arrastra una nota a su casilla. Para mover varias, arrastra sobre los números (1 · + ·) para seleccionar el tramo y luego arrastra el tramo.</p>
+  <p id="re-empty" class="help"></p>
+  <div id="re-passes" class="ctl"></div>
+  <p id="re-log" class="help"></p>
+  <div id="re-tab" class="tabs2"></div>
+
+  <h3>4. Segunda voz <small>armoniza el riff para probar rápido</small></h3>
+  <div class="ctl">
+    <label>Intervalo <select id="re-hiv"></select></label>
+    <label>Tono <select id="re-hroot"></select></label>
+    <label>Escala <select id="re-hscale"></select></label>
+    <label>Suena <select id="re-hmix"><option value="both">las dos voces</option><option value="harm">solo la segunda</option><option value="orig">solo la original</option></select></label>
+    <button type="button" class="pri" id="re-hplay">▶ Oír</button>
+  </div>
+  <p id="re-hinfo" class="help"></p>
+  <div id="re-htab" class="tabs2"></div>
+
+  <p class="help foot">Paso 1: toca una casilla y luego un número de traste; cada columna es una pisada (una nota o un acorde completo). Paso 2: dale a "Grabar ritmo", espera la cuenta de 4 y toca el recuadro grande (o cualquier tecla) una vez por pisada, como la tocarías. Mientras grabas solo se guarda el momento de cada toque; el análisis se hace al terminar ("Terminar" o Enter). "Oír mi toma tal cual" reproduce exactamente lo que tocaste, sin ajustar nada, para comparar con el resultado. Con "Seguir grabando repeticiones" tocas el riff varias vueltas seguidas; el resultado es la vuelta más parecida a las demás, y puedes elegir otra con los botones "Vuelta usada". Si tocas más veces que las pisadas escritas, las que faltan se agregan arriba repitiendo la última.<br>
+  Si te cuesta a la velocidad real, baja el tempo para grabar: este tempo es solo para practicar y no cambia el de la canción.<br>
+  Teclado: <kbd>flechas</kbd> mover, <kbd>0</kbd>-<kbd>9</kbd> traste (dos dígitos seguidos para 10 a 24), <kbd>Supr</kbd> borrar, <kbd>espacio</kbd> oír o parar, <kbd>Esc</kbd> cancelar la grabación o quitar la selección, <kbd>Ctrl/Cmd</kbd>+<kbd>C</kbd> copiar, <kbd>Ctrl/Cmd</kbd>+<kbd>V</kbd> pegar, <kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd> deshacer.</p>
+</div>`;
+  document.body.appendChild(root); document.body.classList.add('rfopen');
+  const $ = (i) => root.querySelector('#re-' + i);
+  const cur = { g: 's', p: 0, s: Math.min(1, R.tuning.length - 1) };
+  let lastKey = '', lastT = 0, rec = null, sel = null, drag = null, justDragged = 0; // sel: tramo seleccionado {g: 's' pisadas | 't' resultado, a, b}
+  let HC = {}, hmiss = 0, tt = [], takeNodes = [], takeTimer = 0, playing = false, closed = false;
+  const sm = () => stringMidis(kind, R.tuning);
+  const inc = () => 16 / R.div;
+  const order = () => R.steps.map((s, i) => (Object.keys(s).length ? i : -1)).filter((i) => i >= 0);
+  const say = (t) => { $('msg').textContent = t; clearTimeout(say.t); say.t = setTimeout(() => { if (!closed) $('msg').textContent = ''; }, 5000); };
+  const val = () => (cur.g === 's' ? (R.steps[cur.p] || {})[cur.s] : R.cells[cur.p + ',' + cur.s]);
+  function sound(step) {
+    const m = sm(), notes = Object.keys(step).map(Number).filter((s) => s < m.length).sort((x, y) => x - y).map((s) => m[s] + +step[s]);
+    if (notes.length) play(kind, notes, notes.length > 1 ? 0.012 : 0);
+  }
+
+  // ---------- guardar y deshacer ----------
+  const harmOut = () => (R.harm.iv === 'no' ? null : { iv: R.harm.iv, root: R.harm.root, scale: R.harm.scale });
+  const fields = () => ({ steps: JSON.stringify(R.steps), notes: JSON.stringify(RF.cellsToNotes(R.cells)), bars: JSON.stringify(R.bars), div: JSON.stringify(R.div), tuning: JSON.stringify(R.tuning), harm: JSON.stringify(harmOut()) });
+  const state = () => JSON.stringify({ steps: R.steps, cells: R.cells, bars: R.bars, div: R.div, tuning: R.tuning, harm: R.harm, hand: R.hand });
+  let saved = fields(), last = state();
+  const undoStack = [];
+  // Después de cada cambio: el estado anterior queda para deshacer y se guardan los campos que cambiaron.
+  function done() {
+    const st = state();
+    if (st !== last) { undoStack.push(last); if (undoStack.length > 100) undoStack.shift(); last = st; }
+    const f = fields();
+    for (const k of Object.keys(f)) if (f[k] !== saved[k]) { const v = JSON.parse(f[k]); save(k, k === 'harm' && v == null ? { __del: 1 } : v); }
+    saved = f;
+  }
+  function undo() {
+    if (rec) return;
+    const s = undoStack.pop();
+    if (!s) return say('No hay nada que deshacer.');
+    Object.assign(R, JSON.parse(s)); last = s; sel = null; lastKey = ''; R.passes = null; R.log = null;
+    done(); controls(); render();
+  }
+
+  // ---------- dibujo ----------
+  const inSel = (g, c) => !!sel && sel.g === g && c >= sel.a && c <= sel.b;
+  function stepsHTML() {
+    const tun = R.tuning, n = tun.length, cols = R.steps.length + 1, ord = order();
+    let h = `<div class="tg sg" style="grid-template-columns:24px repeat(${esc(cols)},38px)"><span class="sn sn0"></span>`;
+    for (let i = 0; i < cols; i++) { const k = ord.indexOf(i); h += `<span class="bt on${inSel('s', i) ? ' sel' : ''}" data-i="${esc(i)}">${esc(k >= 0 ? k + 1 : i === cols - 1 ? '+' : '·')}</span>`; }
+    for (let s = n - 1; s >= 0; s--) {
+      h += `<span class="sn">${esc(tun[s])}</span>`;
+      for (let i = 0; i < cols; i++) {
+        const v = (R.steps[i] || {})[s];
+        h += `<button type="button" class="c q${v != null ? ' has' : ''}${inSel('s', i) ? ' sel' : ''}${cur.g === 's' && cur.p === i && cur.s === s ? ' cur' : ''}" data-g="s" data-p="${esc(i)}" data-s="${esc(s)}" aria-label="Cuerda ${esc(tun[s])}, pisada ${esc(i + 1)}">${v != null ? '<span>' + esc(+v) + '</span>' : ''}</button>`;
+      }
+    }
+    return h + '</div>';
+  }
+  function tabHTML() {
+    const tun = R.tuning, n = tun.length, st = inc();
+    let h = '';
+    for (let b = 0; b < R.bars; b++) {
+      h += `<div class="tb"><div class="tg" style="grid-template-columns:24px repeat(${esc(R.div)},minmax(22px,1fr))"><span class="sn sn0"></span>`;
+      for (let i = 0; i < R.div; i++) { const x = i * st; h += `<span class="bt${x % 4 === 0 ? ' on' : ''}${inSel('t', b * R.div + i) ? ' sel' : ''}" data-p="${esc(b * 16 + x)}">${esc(LAB(x))}</span>`; }
+      for (let s = n - 1; s >= 0; s--) {
+        h += `<span class="sn">${esc(tun[s])}</span>`;
+        for (let i = 0; i < R.div; i++) {
+          const x = i * st, p = b * 16 + x, v = R.cells[p + ',' + s];
+          h += `<button type="button" class="c${x % 4 === 0 && i ? ' q' : ''}${v != null ? ' has' : ''}${inSel('t', b * R.div + i) ? ' sel' : ''}${cur.g === 't' && cur.p === p && cur.s === s ? ' cur' : ''}" data-g="t" data-p="${esc(p)}" data-s="${esc(s)}" aria-label="Cuerda ${esc(tun[s])}, compás ${esc(b + 1)}, casilla ${esc(i + 1)}">${v != null ? '<span>' + esc(+v) + '</span>' : ''}</button>`;
+        }
+      }
+      h += '</div></div>';
+    }
+    return h;
+  }
+  function renderHarm() {
+    const r = RF.harmCells(R.cells, sm(), R.harm); HC = r.cells; hmiss = r.miss;
+    const on = R.harm.iv !== 'no';
+    $('htab').innerHTML = on ? riffTabHTML(R, HC, true) : '';
+    $('hinfo').textContent = !on ? 'Elige un intervalo para generar la segunda voz. Se calcula sola a partir del resultado de arriba y cambia cuando lo editas.'
+      : !Object.keys(HC).length && !hmiss ? 'El resultado de arriba está vacío.'
+      : 'Segunda voz: ' + RF.harmLabel(R.harm) + '. Tablatura para el segundo instrumento, misma afinación.' + (hmiss ? ' ' + hmiss + ' nota(s) quedaron fuera del brazo.' : '');
+  }
+  function render() {
+    const n = R.tuning.length, st = inc();
+    if (cur.s > n - 1) cur.s = n - 1;
+    if (cur.g === 's') cur.p = Math.min(cur.p, R.steps.length);
+    else cur.p = Math.min(cur.p - (cur.p % st), R.bars * 16 - st);
+    if (sel && sel.g === 't' && sel.b >= R.bars * R.div) sel = null;
+    $('steps').innerHTML = stepsHTML();
+    $('tab').innerHTML = tabHTML();
+    $('log').textContent = R.log && Math.abs(R.log.off || 0) > 15 ? 'Tus toques venían parejos ' + Math.abs(R.log.off) + ' ms ' + (R.log.off > 0 ? 'tarde' : 'antes') + ' respecto al clic; lo compensé.' : '';
+    $('passes').innerHTML = P.multi && Array.isArray(R.passes) && R.passes.length > 1
+      ? '<label>Vuelta usada</label>' + R.passes.map((a, i) => `<button type="button" data-i="${esc(i)}"${i === R.pick ? ' class="pri"' : ''}>${esc(i + 1)}${i === R.best ? ' (la más pareja)' : ''} · ${esc(a.length)} notas</button>`).join('') : '';
+    renderHarm();
+    $('empty').textContent = Object.keys(R.cells).length ? '' : 'Todavía no hay ritmo grabado. Graba en el paso 2, o escribe aquí directo en las casillas.';
+  }
+  function controls() {
+    $('tempo').value = R.tempo; $('div').value = R.div; $('bars').value = R.bars; $('loop').checked = P.loop; $('fb').value = P.fb; $('multi').checked = P.multi; $('click').checked = P.click;
+    // Con notas escritas solo se ofrecen afinaciones con las mismas cuerdas: la cuerda 0 es la grave y cambiar el número las recorrería todas.
+    const has = RF.stepCount(R.steps) > 0 || Object.keys(R.cells).length > 0, list = (TUNINGS[kind] || []).map((t, i) => [i, t]).filter(([, t]) => !has || t[1].length === R.tuning.length);
+    const mine = list.find(([, t]) => t[1].join(' ') === R.tuning.join(' '));
+    $('tun').innerHTML = (mine ? '' : `<option value="own" selected>${esc(R.tuning.join(' '))} (la de este riff)</option>`) + list.map(([i, t]) => `<option value="${esc(i)}"${mine && mine[0] === i ? ' selected' : ''}>${esc(t[0])} (${esc(t[1].join(' '))})</option>`).join('');
+    $('pad').innerHTML = Array.from({ length: RF.MAXFRET + 1 }, (_, f) => `<button type="button" data-f="${esc(f)}">${esc(f)}</button>`).join('') + '<button type="button" data-f="del">Borrar</button>';
+    if (!rec) $('tapz').textContent = TAPTXT;
+    $('hiv').innerHTML = Object.entries(RF.HIV).map(([k, v]) => `<option value="${esc(k)}"${k === R.harm.iv ? ' selected' : ''}>${esc(v[0])}</option>`).join('');
+    $('hroot').innerHTML = RF.ROOTS.map((r) => `<option${r === R.harm.root ? ' selected' : ''}>${esc(r)}</option>`).join('');
+    $('hscale').innerHTML = Object.entries(RF.SCALES).map(([k, v]) => `<option value="${esc(k)}"${k === R.harm.scale ? ' selected' : ''}>${esc(v[0])}</option>`).join('');
+    $('hmix').value = P.mix;
+  }
+
+  // ---------- escribir un traste ----------
+  function setFret(v) {
+    if (cur.g === 's') {
+      const fresh = v != null && !(R.steps[cur.p] && Object.keys(R.steps[cur.p]).length);
+      if (fresh && (RF.stepCount(R.steps) >= R.bars * 16 || cur.p >= RF.MAXCOLS)) return say(MAXMSG);
+      for (let i = 0; i <= cur.p; i++) if (!R.steps[i]) R.steps[i] = {};
+      if (v == null) delete R.steps[cur.p][cur.s]; else R.steps[cur.p][cur.s] = v;
+      while (R.steps.length && !Object.keys(R.steps[R.steps.length - 1]).length) R.steps.pop();
+      R.hand = R.steps.length; // todo lo que hay ahora cuenta como escrito a mano
+    } else {
+      const k = cur.p + ',' + cur.s;
+      if (v == null) delete R.cells[k]; else R.cells[k] = v;
+    }
+    if (v != null) play(kind, [sm()[cur.s] + v]);
+    if (cur.g === 's' && R.take && analyze(R.pick, true)) return; // el resultado sigue a las pisadas corregidas
+    done(); controls(); render();
+  }
+  function digit(d) {
+    const k = cur.g + cur.p + ',' + cur.s, prev = val(), t = Date.now();
+    const v = prev != null && prev > 0 && prev < 10 && lastKey === k && t - lastT < 900 && prev * 10 + d <= RF.MAXFRET ? prev * 10 + d : d;
+    lastKey = k; lastT = t; setFret(v);
+  }
+
+  // ---------- oír el resultado ----------
+  function mark(p) { const q = p - (p % inc()); root.querySelectorAll('#re-tab .bt').forEach((el) => el.classList.toggle('ph', p >= 0 && +el.dataset.p === q)); }
+  function stop() { if (playing) stopRiff(); stopTake(); }
+  function start() {
+    if (rec) return;
+    stopTake(); playing = true; $('play').textContent = '■ Parar'; $('hplay').textContent = '■ Parar';
+    playRiff({ kind, tuning: R.tuning, tempo: R.tempo, bars: R.bars,
+      src: () => { const hon = R.harm.iv !== 'no', mix = hon ? P.mix : 'orig'; return { cells: mix !== 'harm' ? R.cells : null, cells2: mix !== 'orig' ? HC : null, loop: P.loop, click: P.click }; },
+      onStep: mark,
+      onEnd: () => { playing = false; if (closed) return; mark(-1); $('play').textContent = '▶ Oír el resultado'; $('hplay').textContent = '▶ Oír'; } });
+  }
+  const toggle = () => (playing ? stop() : start());
+
+  // ---------- oír la toma tal cual: los toques como se grabaron, sin ajustar ----------
+  function stopTake() { takeNodes.forEach((o) => { try { o.stop(); } catch (e) {} }); takeNodes = []; clearTimeout(takeTimer); if (!closed) $('ptake').textContent = '▶ Oír mi toma tal cual'; }
+  function playTake() {
+    if (takeNodes.length) return stopTake();
+    const T = R.take;
+    if (!T || !T.times.length) return say('Todavía no hay ninguna toma grabada.');
+    if (rec) return;
+    stop(); if (!ensureAc()) return;
+    const at0 = ac.currentTime + 0.15, beat = T.beatMs / 1000, end = Math.max(...T.times) / 1000 + beat;
+    for (let b = 0; b * beat <= end; b++) takeNodes.push(clickAt(at0 + b * beat, b % 4 === 0, 0.45));
+    T.times.forEach((ms) => takeNodes.push(guideAt(at0 + Math.max(0, ms) / 1000, 0.5)));
+    $('ptake').textContent = '■ Parar'; takeTimer = setTimeout(stopTake, (end + 0.4) * 1000);
+  }
+
+  // ---------- grabar: solo se guarda el momento de cada toque ----------
+  async function recStart() {
+    const ord = order();
+    if (!ord.length) return say('Primero escribe las pisadas en el paso 1.');
+    stop();
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    ensureAc();
+    if (ac && ac.state !== 'running') await Promise.race([ac.resume().catch(() => {}), new Promise((r) => setTimeout(r, 300))]);
+    if (closed || rec) return;
+    const beat = 60 / R.tempo, lead = 0.25, lat = ac ? ac.outputLatency || ac.baseLatency || 0 : 0;
+    rec = { ord, beat, sx: beat * 250, multi: P.multi, L: R.bars * 16 * beat * 250, a0: ac ? ac.currentTime + lead : 0, p0: performance.now() + (lead + lat) * 1000, zero: 0, next: 0, times: [], k: 0, c: 0, txt: '', timer: 0 };
+    rec.zero = rec.p0 + COUNT * beat * 1000;
+    rec.timer = setInterval(recTick, 40);
+    root.classList.add('rec'); $('rec').textContent = 'Terminar';
+    recTick();
+  }
+  // Cada 40 ms: programa el clic por adelantado en el reloj del audio y pone el texto de la zona. Aquí no se analiza nada.
+  function recTick() {
+    if (!rec) return;
+    if (acOn()) while (rec.a0 + rec.next * rec.beat < ac.currentTime + 0.3) { clickAt(rec.a0 + rec.next * rec.beat, rec.next % 4 === 0); rec.next++; }
+    const t = performance.now(), b = Math.floor((t - rec.p0) / (rec.beat * 1000)), rel = t - rec.zero, n = rec.times.length;
+    let txt;
+    if (b < 0) txt = 'Prepárate';
+    else if (b < COUNT) txt = 'Cuenta: ' + (b + 1);
+    else if (rec.multi) {
+      const k = Math.floor((rel + rec.sx / 2) / rec.L);
+      if (k >= MAXPASS) return recEnd();
+      txt = `Vuelta ${k + 1} · toques grabados: ${n}`;
+    } else {
+      if (n && rel - rec.times[n - 1] > 4 * rec.beat * 1000) return recEnd(); // una toma: acaba tras un compás sin toques
+      if (b >= COUNT + 4 * MAXBARS) return recEnd();
+      txt = `Toques grabados: ${n}`;
+    }
+    if (txt !== rec.txt) { rec.txt = txt; $('tapz').textContent = txt; }
+  }
+  function tap(ts) {
+    if (!rec) return;
+    const t0 = performance.now(), t = ts > 0 && Math.abs(ts - t0) < 500 ? ts : t0, rel = t - rec.zero; // el momento del toque, no el de cuando se atendió
+    if (rel < -rec.sx / 2) return say('Espera a que termine la cuenta de 4.');
+    if (P.fb === 'guia') { if (acOn()) guideAt(ac.currentTime); }
+    else if (P.fb === 'escrito') {
+      let i = rec.times.length;
+      if (rec.multi) { const k = Math.floor((rel + rec.sx / 2) / rec.L); if (k !== rec.k) { rec.k = k; rec.c = 0; } i = rec.c++; }
+      sound(R.steps[rec.ord[Math.min(i, rec.ord.length - 1)]]);
+    }
+    rec.times.push(rel);
+    const z = $('tapz'); z.classList.add('tapped'); setTimeout(() => z.classList.remove('tapped'), 80);
+  }
+  function recEnd(cancel) {
+    const r = rec; if (!r) return;
+    clearInterval(r.timer); rec = null;
+    root.classList.remove('rec');
+    if (closed) return;
+    $('rec').textContent = '● Grabar ritmo'; $('tapz').textContent = TAPTXT;
+    if (cancel) return say('Grabación cancelada; no se cambió nada.');
+    if (!r.times.length) return say('No hubo toques; no se cambió nada.');
+    R.take = { times: r.times.map(Math.round), beatMs: r.beat * 1000 };
+    analyze();
+  }
+  // El análisis de la toma está en riff.js; aquí solo se aplica su resultado.
+  function analyze(pick, quiet) {
+    const T = R.take; if (!T) return false;
+    const a = RF.analyzeTake({ times: T.times, beatMs: T.beatMs, bars: R.bars, multi: P.multi, pick, steps: R.steps, hand: R.hand, strings: R.tuning.length });
+    if (!a) return false;
+    R.steps = a.steps; R.hand = a.hand; R.cells = a.cells; R.bars = a.bars; R.div = a.div; R.passes = a.passes; R.best = a.best; R.pick = a.pick; R.log = { off: a.off };
+    if (!quiet) { cur.g = 't'; cur.p = 0; }
+    done(); controls(); render();
+    if (quiet) return true;
+    say((P.multi && a.passes.length > 1 ? 'Listo: de ' + a.passes.length + ' vueltas usé la ' + (a.pick + 1) + (a.pick === a.best ? ', la más parecida a las demás' : '') + '.' : 'Listo.')
+      + ' El riff quedó con ' + a.used + ' notas'
+      + (a.extra ? '; había ' + a.written + ' pisadas escritas y agregué ' + a.extra + ' repitiendo la última.' : a.used < a.written ? '; se usaron las primeras ' + a.used + ' de tus ' + a.written + ' pisadas.' : '.'));
+    return true;
+  }
+
+  // ---------- editar las pisadas por columna o por tramo ----------
+  function commitSteps() {
+    while (R.steps.length && !Object.keys(R.steps[R.steps.length - 1]).length) R.steps.pop();
+    R.hand = R.steps.length; lastKey = '';
+    if (sel && sel.g === 's') { if (sel.a >= R.steps.length) sel = null; else sel.b = Math.min(sel.b, R.steps.length - 1); }
+    if (R.take && analyze(R.pick, true)) return;
+    done(); controls(); render();
+  }
+  function stepOp(op) {
+    if (rec) return;
+    const n = R.steps.length; let a, b;
+    const ss = sel && sel.g === 's' ? sel : null;
+    if (ss) ({ a, b } = ss);
+    else { if (cur.g !== 's' || cur.p >= n) return say('Primero toca una casilla de la pisada (paso 1) donde quieres hacer el cambio, o selecciona un tramo.'); a = b = cur.p; }
+    if (op === 'ins') { if (n >= RF.MAXCOLS) return say(MAXMSG); R.steps.splice(a, 0, {}); if (ss) sel = { g: 's', a: a + 1, b: b + 1 }; cur.g = 's'; cur.p = a; }
+    else if (op === 'del') { R.steps.splice(a, b - a + 1); sel = null; }
+    else { if (a + op < 0 || b + op >= RF.MAXCOLS) return; const m = RF.movedSteps(R.steps, a, b, op); R.steps = m.steps; if (ss) sel = { g: 's', a: m.a, b: m.b }; cur.g = 's'; cur.p = m.a; }
+    commitSteps();
+  }
+  // Selección y arrastre con el mouse (o el dedo), igual en las pisadas ('s') y en el resultado ('t').
+  const G = {
+    s: { n: () => R.steps.length, get: () => R.steps.map((x) => ({ ...x })), set: (a) => { R.steps = a; }, pad: 8, commit: commitSteps,
+      col: (e) => { const g = $('steps').firstElementChild; return g ? Math.floor((e.clientX - g.getBoundingClientRect().left - 24) / 38) : null; } },
+    t: { n: () => R.bars * R.div, get: () => RF.tcols(R.cells, R.bars, R.div), set: (a) => { R.cells = RF.tset(R.cells, a, R.bars, R.div); }, pad: 0, commit: () => { done(); render(); },
+      col: (e) => { const el = document.elementFromPoint(e.clientX, e.clientY), h = el && el.closest('#re-tab [data-p]'); return h ? Math.round(+h.dataset.p / inc()) : null; } },
+  };
+  function onDown(e) {
+    if (rec || e.button > 0 || !(e.target instanceof Element)) return;
+    const h = e.target.closest('#re-steps .bt, #re-tab .bt'), c = h ? null : e.target.closest('#re-steps .c.has, #re-tab .c.has');
+    if (!h && !c) return;
+    const g = (h || c).closest('#re-steps') ? 's' : 't', A = G[g], n = A.n();
+    if (!n) return;
+    const i = Math.max(0, Math.min(n - 1, g === 's' ? +(h ? h.dataset.i : c.dataset.p) : Math.round(+(h || c).dataset.p / inc())));
+    if (h) e.preventDefault();
+    if (inSel(g, i)) drag = { g, mode: 'move', start: i, orig: A.get(), a: sel.a, b: sel.b, d: 0, moved: false, prev: sel };
+    else if (h) { drag = { g, mode: 'sel', start: i }; sel = { g, a: i, b: i }; render(); }
+    else drag = { g, mode: 'move', start: i, orig: A.get(), a: i, b: i, d: 0, moved: false, prev: null, single: true }; // arrastrar una nota o pisada directo
+    root.classList.add('drag');
+  }
+  function onMove(e) {
+    if (!drag) return;
+    const A = G[drag.g], j = A.col(e);
+    if (j == null) return;
+    if (drag.mode === 'sel') {
+      const k = Math.max(0, Math.min(A.n() - 1, j)), a = Math.min(drag.start, k), b = Math.max(drag.start, k);
+      if (a !== sel.a || b !== sel.b) { sel = { g: drag.g, a, b }; render(); }
+    } else {
+      const top = Math.min(drag.orig.length - 1 - drag.b + A.pad, RF.MAXCOLS - 1 - drag.b), d = Math.max(-drag.a, Math.min(top, j - drag.start));
+      if (d !== drag.d) {
+        drag.d = d; drag.moved = true;
+        const m = RF.movedSteps(drag.orig, drag.a, drag.b, d); A.set(m.steps); sel = { g: drag.g, a: m.a, b: m.b };
+        if (drag.g === 's') { cur.g = 's'; cur.p = m.a; }
+        render();
+      }
+    }
+  }
+  function endDrag(cancel) {
+    if (!drag) return;
+    const dr = drag; drag = null; root.classList.remove('drag');
+    if (dr.mode !== 'move' || !dr.moved) return;
+    if (cancel) { G[dr.g].set(dr.orig); sel = dr.prev; }
+    else if (dr.single) sel = null;
+    justDragged = performance.now();
+    G[dr.g].commit();
+  }
+  const onUp = () => endDrag(false), onCancel = () => endDrag(true);
+
+  // ---------- copiar y pegar ----------
+  // Se copia una columna entera (pisada o casilla de tiempo), un tramo seleccionado, o una sola nota.
+  function colOf(g) {
+    if (sel && sel.g === g) return { a: sel.a, b: Math.min(sel.b, G[g].n() - 1) };
+    if (cur.g !== g) return null;
+    const c = g === 's' ? cur.p : Math.round(cur.p / inc());
+    return { a: c, b: c };
+  }
+  function copy(g, noteOnly) {
+    if (rec) return;
+    if (noteOnly) {
+      if (cur.g !== g || val() == null) return say('Pon el cursor sobre la nota que quieres copiar.');
+      clip = { note: +val() }; return say('Copiada la nota ' + clip.note + '. Toca la casilla destino y dale a "Pegar aquí".');
+    }
+    const r = colOf(g);
+    if (!r || r.a >= G[g].n()) return say('Toca una casilla de lo que quieres copiar, o selecciona un tramo arrastrando sobre los números.');
+    clip = { cols: G[g].get().slice(r.a, r.b + 1) };
+    say('Copiado: ' + clip.cols.length + (g === 's' ? ' pisada(s).' : ' casilla(s) de tiempo.') + ' Toca la casilla destino y dale a "Pegar aquí".');
+  }
+  function paste(g) {
+    if (rec) return;
+    if (!clip) return say('Todavía no has copiado nada.');
+    if (clip.note != null) { if (cur.g !== g) return say('Toca la casilla donde quieres pegar la nota.'); lastKey = ''; return setFret(clip.note); }
+    const r = colOf(g);
+    if (!r) return say('Toca la casilla donde quieres pegar.');
+    const A = G[g], n = R.tuning.length;
+    // lo copiado puede venir de un riff con más cuerdas: solo entran las de esta afinación
+    const cols = clip.cols.map((x) => { const o = {}; for (const k in x) if (+k < n) o[k] = x[k]; return o; });
+    if (g === 's' && (RF.stepCount(R.steps) + RF.stepCount(cols) > R.bars * 16 || Math.max(R.steps.length, r.a) + cols.length > RF.MAXCOLS)) return say(MAXMSG);
+    const m = RF.pasteCols(g, A.get(), r.a, cols); A.set(m.arr);
+    if (g === 's') { sel = { g, a: r.a, b: r.a + cols.length - 1 }; cur.g = 's'; cur.p = r.a; }
+    else {
+      if (m.fit) sel = { g, a: r.a, b: r.a + m.fit - 1 };
+      if (m.fit < cols.length) say('Solo cupieron ' + m.fit + ' de ' + cols.length + ' casillas antes del final del riff.');
+    }
+    A.commit();
+  }
+  // Recorre todas las notas; con un tramo seleccionado en el resultado, solo ese tramo.
+  function shift(d) { if (rec || !d) return; R.cells = RF.shiftCells(R.cells, d, R.bars); done(); render(); }
+  function nudge(d) {
+    if (rec) return;
+    if (!(sel && sel.g === 't')) return shift(d * inc());
+    const cols = G.t.get(), dd = Math.max(-sel.a, Math.min(cols.length - 1 - sel.b, d));
+    if (!dd) return;
+    const m = RF.movedSteps(cols, sel.a, sel.b, dd); G.t.set(m.steps); sel = { g: 't', a: m.a, b: m.b }; G.t.commit();
+  }
+
+  // ---------- eventos ----------
+  function onClick(e) {
+    const c = e.target.closest('.c'); if (!c || rec || !c.dataset.g) return;
+    if (performance.now() - justDragged < 80) return; // este clic es el final de un arrastre
+    const cg = c.dataset.g, cu = cg === 's' ? 1 : inc(), cm = G[cg].n() - 1;
+    if (e.shiftKey && cur.g === cg && cm >= 0) { const x = Math.min(Math.round(cur.p / cu), cm), y = Math.min(Math.round(+c.dataset.p / cu), cm); sel = { g: cg, a: Math.min(x, y), b: Math.max(x, y) }; }
+    else sel = null;
+    cur.g = cg; cur.p = +c.dataset.p; cur.s = +c.dataset.s; lastKey = '';
+    if (cur.g === 's' && R.steps[cur.p] && Object.keys(R.steps[cur.p]).length) sound(R.steps[cur.p]);
+    else { const v = val(); if (v != null) play(kind, [sm()[cur.s] + v]); }
+    render();
+  }
+  function onKey(e) {
+    e.stopPropagation(); // mientras el editor está abierto, los atajos de la hoja no corren
+    const field = e.target instanceof Element && e.target.matches('input,select');
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && !rec && !field) {
+      const k = e.key.toLowerCase(), g = sel ? sel.g : cur.g;
+      if (k === 'c') { copy(g); e.preventDefault(); return; }
+      if (k === 'v') { paste(g); e.preventDefault(); return; }
+      if (k === 'z') { undo(); e.preventDefault(); return; }
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (rec) {
+      if (e.key === 'Escape') recEnd(true);
+      else if (e.key === 'Enter') recEnd();
+      else if (!e.repeat && e.key !== 'Tab' && e.key !== 'Shift') tap(e.timeStamp);
+      e.preventDefault(); return;
+    }
+    if (field) return;
+    if (e.key === 'Escape' && sel) { sel = null; render(); e.preventDefault(); return; }
+    const dp = cur.g === 's' ? 1 : inc(), maxP = cur.g === 's' ? R.steps.length : R.bars * 16 - inc(), n = R.tuning.length, k = e.key;
+    if (k >= '0' && k <= '9' && k.length === 1) digit(+k);
+    else if (k === 'ArrowRight') { cur.p = Math.min(cur.p + dp, maxP); lastKey = ''; render(); }
+    else if (k === 'ArrowLeft') { cur.p = Math.max(cur.p - dp, 0); lastKey = ''; render(); }
+    else if (k === 'ArrowUp') { cur.s = Math.min(cur.s + 1, n - 1); lastKey = ''; render(); }
+    else if (k === 'ArrowDown') { cur.s = Math.max(cur.s - 1, 0); lastKey = ''; render(); }
+    else if (k === 'Backspace' || k === 'Delete') setFret(null);
+    else if (k === ' ') toggle();
+    else return;
+    e.preventDefault();
+  }
+  root.addEventListener('click', onClick);
+  document.addEventListener('pointerdown', onDown); document.addEventListener('pointermove', onMove);
+  document.addEventListener('pointerup', onUp); document.addEventListener('pointercancel', onCancel);
+  document.addEventListener('keydown', onKey, true);
+  $('done').onclick = () => close();
+  $('undo').onclick = undo;
+  $('pad').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b || rec) return; if (b.dataset.f === 'del') setFret(null); else { lastKey = ''; setFret(+b.dataset.f); } });
+  $('tapz').addEventListener('pointerdown', (e) => { e.preventDefault(); if (rec) tap(e.timeStamp); else say('Primero dale a "Grabar ritmo".'); });
+  $('rec').onclick = () => (rec ? recEnd() : recStart());
+  $('play').onclick = toggle; $('hplay').onclick = toggle;
+  $('hiv').onchange = (e) => { R.harm.iv = e.target.value; done(); renderHarm(); };
+  $('hroot').onchange = (e) => { R.harm.root = e.target.value; done(); renderHarm(); };
+  $('hscale').onchange = (e) => { R.harm.scale = e.target.value; done(); renderHarm(); };
+  $('hmix').onchange = (e) => { P.mix = e.target.value; savePrefs(); };
+  $('htab').addEventListener('click', (e) => { const c = e.target.closest('[data-hp]'); if (!c || rec) return; const v = HC[c.dataset.hp + ',' + c.dataset.hs]; if (v != null) play(kind, [sm()[+c.dataset.hs] + v]); });
+  $('cps').onclick = () => copy('s'); $('cpsn').onclick = () => copy('s', true); $('pss').onclick = () => paste('s');
+  $('cpt').onclick = () => copy('t'); $('cptn').onclick = () => copy('t', true); $('pst').onclick = () => paste('t');
+  $('sins').onclick = () => stepOp('ins'); $('sdel').onclick = () => stepOp('del'); $('sml').onclick = () => stepOp(-1); $('smr').onclick = () => stepOp(1);
+  // Tap tempo: el tempo sale de la mediana de los últimos intervalos; una pausa de más de 2 s empieza de nuevo. Es tempo de práctica.
+  $('tt').addEventListener('pointerdown', (e) => {
+    e.preventDefault(); if (rec) return;
+    const t = e.timeStamp > 0 ? e.timeStamp : performance.now();
+    if (tt.length && t - tt[tt.length - 1] > 2000) tt = [];
+    tt.push(t); if (tt.length > 8) tt.shift();
+    if (tt.length >= 2) { if (playing) stop(); R.tempo = clampTempo(60000 / RF.median(tt.slice(1).map((x, i) => x - tt[i]))); $('tempo').value = R.tempo; }
+    $('tt').textContent = tt.length < 2 ? 'Tap tempo: sigue' : 'Tap tempo (' + R.tempo + ')';
+  });
+  $('shl').onclick = () => nudge(-1); $('shr').onclick = () => nudge(1);
+  $('sh0').onclick = () => { const ps = Object.keys(R.cells).map((k) => +k.split(',')[0]); if (ps.length) shift(-Math.min(...ps)); };
+  $('fb').onchange = (e) => { P.fb = e.target.value; savePrefs(); };
+  $('multi').onchange = (e) => { P.multi = e.target.checked; savePrefs(); if (!analyze()) render(); };
+  $('click').onchange = (e) => { P.click = e.target.checked; savePrefs(); };
+  $('loop').onchange = (e) => { P.loop = e.target.checked; savePrefs(); };
+  $('ptake').onclick = () => playTake();
+  $('passes').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && !rec) analyze(+b.dataset.i); });
+  $('tempo').onchange = (e) => { R.tempo = clampTempo(e.target.value); e.target.value = R.tempo; if (playing) { stop(); start(); } };
+  $('bars').onchange = (e) => {
+    if (rec) { e.target.value = R.bars; return; }
+    const v = +e.target.value; if (!RF.BARS.includes(v)) return;
+    if (playing) stop();
+    R.bars = v;
+    if (P.multi && analyze()) return;
+    // las notas que quedan fuera de la nueva duración se quitan (se pueden regresar con deshacer)
+    let cut = 0; for (const k of Object.keys(R.cells)) if (+k.split(',')[0] >= v * 16) { delete R.cells[k]; cut++; }
+    done(); render();
+    if (cut) say('Se quitaron ' + cut + ' nota(s) que quedaban fuera de la nueva duración. Deshacer las regresa.');
+  };
+  $('tun').onchange = (e) => {
+    const t = (TUNINGS[kind] || [])[+e.target.value];
+    if (rec || !t) return controls();
+    if (playing) stop();
+    R.tuning = t[1].slice(); done(); controls(); render();
+  };
+  $('div').onchange = (e) => {
+    const d = +e.target.value;
+    if (d === 8 && Object.keys(R.cells).some((k) => +k.split(',')[0] % 2)) { e.target.value = 16; return say('Hay notas en semicorcheas; bórralas antes de pasar a 8 casillas.'); }
+    R.div = d === 16 ? 16 : 8; sel = null; done(); render();
+  };
+  $('clear').onclick = () => { if (rec) return; stop(); R.cells = {}; R.steps = []; R.hand = 0; R.log = null; R.take = null; R.passes = null; sel = null; cur.g = 's'; cur.p = 0; done(); controls(); render(); };
+
+  function close() {
+    if (closed) return;
+    if (rec) recEnd(true);
+    stop(); closed = true; clearTimeout(say.t);
+    root.removeEventListener('click', onClick);
+    document.removeEventListener('pointerdown', onDown); document.removeEventListener('pointermove', onMove);
+    document.removeEventListener('pointerup', onUp); document.removeEventListener('pointercancel', onCancel);
+    document.removeEventListener('keydown', onKey, true);
+    root.remove(); document.body.classList.remove('rfopen');
+    if (ED === me) ED = null;
+    if (onClose) onClose();
+  }
+  const me = { id: riff.id, close };
+  ED = me;
+  controls(); render();
+  root.tabIndex = -1; root.focus();
+  return me;
+}
