@@ -102,11 +102,10 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   const root = document.createElement('div');
   root.className = 'rf rfed'; root.id = 'riffed'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', 'Editor de riff');
   root.innerHTML = `<div class="rfin">
-  <header class="rfh"><h2>${esc(riff.name)}</h2><span class="sp"></span><button type="button" class="pri" id="re-done">Listo</button></header>
+  <header class="rfh"><h2>${esc(riff.name)}</h2><span class="sp"></span><button type="button" id="re-undo">Deshacer</button><button type="button" class="pri" id="re-done">Listo</button></header>
   <p id="re-msg" role="status"></p>
   <div class="ctl">
     <label>Afinación <select id="re-tun"></select></label>
-    <button type="button" id="re-undo">Deshacer</button>
     <button type="button" id="re-clear">Limpiar todo</button>
   </div>
 
