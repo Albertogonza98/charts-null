@@ -24,7 +24,7 @@ function readMidi(u8) {
       tick += d; const st = u8[i++];
       if (st === 0xff) { const type = u8[i++], l = u8[i++], data = [...u8.slice(i, i + l)]; i += l; ev.push({ tick, meta: type, data }); }
       else if ((st & 0xf0) === 0xc0) ev.push({ tick, prog: u8[i++], ch: st & 15 });
-      else if ((st & 0xf0) === 0x90 || (st & 0xf0) === 0x80) { const note = u8[i++], vel = u8[i++]; ev.push({ tick, on: (st & 0xf0) === 0x90 && vel > 0, note, ch: st & 15 }); }
+      else if ((st & 0xf0) === 0x90 || (st & 0xf0) === 0x80) { const note = u8[i++], vel = u8[i++]; ev.push({ tick, on: (st & 0xf0) === 0x90 && vel > 0, note, vel, ch: st & 15 }); }
       else assert.fail('evento que no espero: ' + st);
     }
     assert.equal(i, end, 'la longitud de la pista coincide con sus bytes');
@@ -68,6 +68,16 @@ t('MIDI: datos raros no rompen el archivo', () => {
   assert.equal(tempo.data[0] * 65536 + tempo.data[1] * 256 + tempo.data[2], 500000);   // sin tempo válido: 120
   assert.ok(m.tracks[0].find((e) => e.meta === 3).data.every((c) => c >= 32 && c < 127));
   assert.equal(readMidi(X.riffMidi(riff({ voices: [{ name: 'G', strings: 6, notes: [] }] }))).tracks[1].filter((e) => e.note != null).length, 0);
+});
+
+t('MIDI de batería: canal de percusión, sin cambio de instrumento, cada pieza con su nota y su fuerza', () => {
+  // bombo y hi-hat juntos, hi-hat solo, tarola con acento y hi-hat abierto, tarola fantasma
+  const notes = [{ p: 0, m: 36, v: 1 }, { p: 0, m: 42, v: 1 }, { p: 2, m: 42, v: 1 }, { p: 4, m: 38, v: 2 }, { p: 4, m: 46, v: 4 }, { p: 6, m: 38, v: 3 }];
+  const m = readMidi(X.riffMidi(riff({ kind: 'bateria', voices: [{ name: 'Batería', notes }] })));
+  const ev = m.tracks[1], ons = ev.filter((e) => e.on);
+  assert.equal(ev.some((e) => e.prog != null), false);
+  assert.ok(ev.filter((e) => e.note != null).every((e) => e.ch === 9));
+  assert.deepEqual(ons.map((e) => [e.tick / 120, e.note, e.vel]), [[0, 36, 96], [0, 42, 96], [2, 42, 96], [4, 38, 124], [4, 46, 96], [6, 38, 48]]);
 });
 
 // ---------- MusicXML ----------

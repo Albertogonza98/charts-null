@@ -15,6 +15,23 @@ export const BARS = [1, 2, 4, 8], MAXFRET = 24, MAXCOLS = 256, MAXSTEPS = 128, M
 // alts: otras posiciones del mismo riff (la primera es el riff mismo). Comparten su ritmo y solo guardan dónde se pisa:
 // {df, ds} es la misma figura movida df trastes y ds cuerdas; {steps} son pisadas escritas a mano, una por cada tiempo del riff.
 const NOTE = /^[A-G][#b]?$/, isInt = Number.isInteger;
+// ---------- batería ----------
+// Un ritmo de batería es un riff con otra lectura de los mismos campos: tuning lleva las piezas (sus claves, de la más grave
+// a la más aguda en la partitura) en lugar de las cuerdas, y el "traste" es el tipo de golpe: 1 normal, 2 acento,
+// 3 fantasma (suave), 4 abierto (solo tiene sentido en el hi-hat). Lo demás (pisadas, resultado, grabar el ritmo) es igual.
+// DRUMS[clave] = [nombre, lugar en el pentagrama (0 es la línea de abajo; cada paso es media línea), cabeza de la nota
+// ('x' platillos, 'o' tambores), nota de percusión General MIDI].
+export const DRUMS = { HP: ['Pie', -1, 'x', 44], BD: ['Bombo', 1, 'o', 36], FT: ['Piso', 3, 'o', 41], SN: ['Tarola', 5, 'o', 38], T2: ['Tom 2', 6, 'o', 45], T1: ['Tom 1', 7, 'o', 48], RD: ['Ride', 8, 'x', 51], HH: ['Hi-hat', 9, 'x', 42], CR: ['Crash', 10, 'x', 49] };
+export const KIT = ['HP', 'BD', 'FT', 'SN', 'T2', 'T1', 'RD', 'HH', 'CR'];
+export const HITS = { 1: 'Golpe', 2: 'Acento (fuerte)', 3: 'Fantasma (suave)', 4: 'Abierto (hi-hat)' };
+export const isKit = (t) => Array.isArray(t) && t.length > 0 && t.length <= KIT.length && t.every((c) => typeof c === 'string' && Object.hasOwn(DRUMS, c)) && new Set(t).size === t.length;
+const hitOk = (f) => isInt(f) && f >= 1 && f <= 4;
+// Los renglones con que se dibuja un ritmo, de arriba a abajo: uno por cada lugar del pentagrama, del crash al pedal.
+// {pos, line (es una de las cinco líneas), s (la pieza que va ahí, como índice de tuning; -1 si ninguna)}.
+export function drumRows(tuning) {
+  const at = new Map((Array.isArray(tuning) ? tuning : []).map((c, s) => [Object.hasOwn(DRUMS, c) ? DRUMS[c][1] : null, s]));
+  return Array.from({ length: 12 }, (_, i) => { const pos = 10 - i; return { pos, line: pos >= 0 && pos <= 8 && pos % 2 === 0, s: at.has(pos) ? at.get(pos) : -1 }; });
+}
 const fretOk = (f) => isInt(f) && f >= 0 && f <= MAXFRET;
 export const notesToCells = (notes) => { const c = {}; for (const q of notes || []) c[q.p + ',' + q.s] = q.f; return c; };
 export const cellsToNotes = (cells) => Object.keys(cells).map((k) => { const [p, s] = k.split(',').map(Number); return { p, s, f: cells[k] }; }).sort((a, b) => a.p - b.p || a.s - b.s);
@@ -24,19 +41,21 @@ export const stepCount = (steps) => steps.filter((s) => Object.keys(s).length).l
 export function cleanRiff(x) {
   if (!x || typeof x !== 'object' || typeof x.inst !== 'string' || typeof x.name !== 'string') return null;
   const name = x.name.trim().slice(0, 40); if (!name) return null;
-  if (!Array.isArray(x.tuning) || x.tuning.length < 4 || x.tuning.length > 7 || !x.tuning.every((s) => typeof s === 'string' && NOTE.test(s))) return null;
+  const drum = isKit(x.tuning), ok = drum ? hitOk : fretOk;
+  if (!drum && (!Array.isArray(x.tuning) || x.tuning.length < 4 || x.tuning.length > 7 || !x.tuning.every((s) => typeof s === 'string' && NOTE.test(s)))) return null;
   const tuning = x.tuning.slice(), n = tuning.length, bars = BARS.includes(x.bars) ? x.bars : 2, div = x.div === 16 ? 16 : 8;
   const steps = []; let full = 0;
   for (const st of Array.isArray(x.steps) ? x.steps.slice(0, MAXCOLS) : []) {
-    const o = stepOf(st, n);
+    const o = stepOf(st, n, ok);
     if (Object.keys(o).length && ++full > MAXSTEPS) break;
     steps.push(o);
   }
   while (steps.length && !Object.keys(steps[steps.length - 1]).length) steps.pop();
   const cells = {};
-  for (const q of Array.isArray(x.notes) ? x.notes.slice(0, 4096) : []) if (q && typeof q === 'object' && isInt(q.p) && q.p >= 0 && q.p < bars * 16 && isInt(q.s) && q.s >= 0 && q.s < n && fretOk(q.f)) cells[q.p + ',' + q.s] = q.f;
+  for (const q of Array.isArray(x.notes) ? x.notes.slice(0, 4096) : []) if (q && typeof q === 'object' && isInt(q.p) && q.p >= 0 && q.p < bars * 16 && isInt(q.s) && q.s >= 0 && q.s < n && ok(q.f)) cells[q.p + ',' + q.s] = q.f;
   const out = { id: x.id, inst: x.inst, name, order: Number.isFinite(x.order) ? x.order : 0, tuning, bars, div, steps, notes: cellsToNotes(cells),
     updatedBy: typeof x.updatedBy === 'string' ? x.updatedBy : '', updatedAt: Number.isFinite(x.updatedAt) ? x.updatedAt : 0 };
+  if (drum) return out; // un ritmo de batería no tiene tono: ni segunda voz, ni otras posiciones, ni deuda con la canción
   const h = x.harm;
   if (h && typeof h === 'object' && typeof h.iv === 'string' && h.iv !== 'no' && Object.hasOwn(HIV, h.iv) && ROOTS.includes(h.root) && typeof h.scale === 'string' && Object.hasOwn(SCALES, h.scale)) out.harm = { iv: h.iv, root: h.root, scale: h.scale };
   const alts = [];
@@ -50,12 +69,12 @@ export function cleanRiff(x) {
   return out;
 }
 // Una pisada con solo las cuerdas que existen y trastes válidos.
-function stepOf(st, n) { const o = {}; if (st && typeof st === 'object') for (let s = 0; s < n; s++) if (Object.hasOwn(st, s) && fretOk(st[s])) o[s] = st[s]; return o; }
+function stepOf(st, n, ok = fretOk) { const o = {}; if (st && typeof st === 'object') for (let s = 0; s < n; s++) if (Object.hasOwn(st, s) && ok(st[s])) o[s] = st[s]; return o; }
 // Nombre para un riff nuevo: RIFF A, RIFF B... el primero que no esté en uso.
-export function riffName(used) {
+export function riffName(used, word = 'RIFF') {
   const u = new Set((used || []).map((x) => String(x).trim().toUpperCase()));
-  for (let i = 0; i < 26; i++) { const nm = 'RIFF ' + String.fromCharCode(65 + i); if (!u.has(nm)) return nm; }
-  for (let i = 27; ; i++) if (!u.has('RIFF ' + i)) return 'RIFF ' + i;
+  for (let i = 0; i < 26; i++) { const nm = word + ' ' + String.fromCharCode(65 + i); if (!u.has(nm)) return nm; }
+  for (let i = 27; ; i++) if (!u.has(word + ' ' + i)) return word + ' ' + i;
 }
 
 // Nombre para la copia de un riff: el mismo con el siguiente número que no esté en uso, sin pasar de 40 letras.

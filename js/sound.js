@@ -59,6 +59,48 @@ export function play(kind, midis, strum = 0) {
   return true;
 }
 
+// ---------- batería ----------
+// Cada pieza es un sonido que se hace una vez y se guarda: un tono que cae para bombo y toms, ruido sin graves para platillos
+// y tarola. HO es el hi-hat abierto. No busca sonar a batería de verdad: es para oír el ritmo que se escribió.
+const DLEN = { BD: 0.4, SN: 0.26, HH: 0.07, HO: 0.45, HP: 0.05, T1: 0.32, T2: 0.36, FT: 0.46, RD: 0.9, CR: 1.5 };
+const DVOL = { BD: 1, SN: 0.9, HH: 0.45, HO: 0.45, HP: 0.4, T1: 0.9, T2: 0.9, FT: 0.95, RD: 0.5, CR: 0.6 };
+function drumBuf(c, id) {
+  const sr = c.sampleRate, n = Math.floor(sr * DLEN[id]), b = c.createBuffer(1, n, sr), d = b.getChannelData(0);
+  // tono que cae de f0 a f1; ruido al que se le quitan los graves (hp de 0 a 1: entre más, más agudo)
+  const tone = (f0, f1, fall, dec, amp) => { let ph = 0; for (let i = 0; i < n; i++) { const t = i / sr; ph += 2 * Math.PI * (f1 + (f0 - f1) * Math.exp(-fall * t)) / sr; d[i] += amp * Math.exp(-dec * t) * Math.sin(ph); } };
+  const noise = (dec, amp, hp) => { let lp = 0; for (let i = 0; i < n; i++) { const x = Math.random() * 2 - 1; lp += hp * (x - lp); d[i] += amp * Math.exp(-dec * i / sr) * (x - lp); } };
+  const metal = (dec, amp) => [3100, 4370, 5810, 7230].forEach((f) => tone(f, f, 0, dec, amp));
+  if (id === 'BD') { tone(150, 46, 30, 9, 1); noise(140, 0.3, 0.1); }
+  else if (id === 'SN') { tone(215, 175, 20, 24, 0.5); noise(19, 0.9, 0.3); }
+  else if (id === 'HH') noise(75, 1, 0.75);
+  else if (id === 'HO') noise(8, 1, 0.75);
+  else if (id === 'HP') noise(120, 1, 0.6);
+  else if (id === 'T1') { tone(235, 170, 14, 10, 1); noise(70, 0.2, 0.1); }
+  else if (id === 'T2') { tone(180, 128, 14, 9, 1); noise(70, 0.2, 0.1); }
+  else if (id === 'FT') { tone(128, 86, 12, 7, 1); noise(70, 0.2, 0.1); }
+  else if (id === 'RD') { metal(5, 0.2); noise(6, 0.35, 0.8); noise(70, 0.5, 0.7); }
+  else { metal(3, 0.12); noise(3.2, 1, 0.55); }
+  for (let i = 0; i < 240 && i < n; i++) d[n - 1 - i] *= i / 240;
+  norm(d); return b;
+}
+// Toca golpes de batería juntos: [[pieza, tipo]], con tipo 1 normal, 2 acento, 3 fantasma, 4 abierto (hi-hat).
+// Cerrar el hi-hat (con la baqueta o con el pie) corta el abierto que siga sonando.
+let openHat = null;
+export function playDrum(hits) {
+  const c = audio(); if (!c || !Array.isArray(hits)) return false;
+  const t = c.currentTime + 0.03; let any = false;
+  hits.forEach(([code, v]) => {
+    const id = code === 'HH' && v === 4 ? 'HO' : code; if (!Object.hasOwn(DLEN, id)) return;
+    let b = cache.get('dr' + id); if (!b) { b = drumBuf(c, id); cache.set('dr' + id, b); }
+    if ((id === 'HH' || id === 'HP') && openHat) { try { openHat.gain.setTargetAtTime(0, t, 0.012); } catch (e) {} openHat = null; }
+    const s = c.createBufferSource(), g = c.createGain();
+    s.buffer = b; g.gain.setValueAtTime((v === 2 ? 1 : v === 3 ? 0.22 : 0.66) * DVOL[id], t);
+    s.connect(g); g.connect(out); s.start(t); any = true;
+    if (id === 'HO') openHat = g;
+  });
+  return any;
+}
+
 // Altura (MIDI) de cada cuerda al aire para una afinación, de grave a aguda.
 export function stringMidis(kind, tuning) {
   const ref = kind === 'bajo' ? 28 : 40, pcs = tuning.map(pcOf);

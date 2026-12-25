@@ -300,6 +300,26 @@ body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador
 .rf .c.ro{cursor:default;height:24px;font-size:14px}
 .rf .c.v2.has span{color:light-dark(#b85c00,#ffb36b)}
 .rf.drag .bt,.rf.drag .c{cursor:grabbing}
+/* batería: la cuadrícula es un pentagrama; cada renglón es media línea, y solo cinco llevan raya */
+.rf .tg.dr>.sn{font:600 10px Archivo,sans-serif;justify-content:flex-end;padding-right:5px;white-space:nowrap;overflow:hidden}
+.rf .tg.dr .c{height:20px}
+.rf .tg.dr .c.ro{height:12px}
+.rf .tg.dr .c.nl{background:none}
+.rf .tg.dr .c.lg.has{background:linear-gradient(var(--mut),var(--mut)) center/74% 1px no-repeat}
+.rf .tg.dr span.c{cursor:default}
+@media (pointer:coarse){.rfed .tg.dr .c{height:26px}}
+.rf .c.has .nh{position:relative;display:block;padding:0;border-radius:0;background:none;line-height:1}
+.rf .c.has .nh.o{width:12px;height:9px;border-radius:50%;background:var(--ink)}
+.rf .c.has .nh.x{font:700 16px/11px Archivo,sans-serif;color:var(--ink)}
+.rf .c.ro .nh.o{width:9px;height:7px}
+.rf .c.ro .nh.x{font-size:13px;line-height:9px}
+.rf .nh::before,.rf .nh::after{position:absolute;top:50%;transform:translateY(-50%);font:600 13px/1 Archivo,sans-serif;color:var(--ink)}
+.rf .nh.gh::before{content:'(';right:100%}
+.rf .nh.gh::after{content:')';left:100%}
+.rf .nh.gh{opacity:.75}
+.rf .nh.ac::before{content:'>';left:50%;top:-7px;transform:translate(-50%,-50%);font-weight:700;font-size:12px;color:var(--red)}
+.rf .nh.op::before{content:'o';left:50%;top:-7px;transform:translate(-50%,-50%);font-size:11px;color:var(--red)}
+.rfed.drum .nod{display:none}
 /* Editor */
 body.rfopen{overflow:hidden}
 .rfed{position:fixed;inset:0;z-index:20;background:var(--paper);overflow-y:auto;-webkit-overflow-scrolling:touch;outline:0}

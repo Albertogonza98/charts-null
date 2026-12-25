@@ -20,6 +20,8 @@ export const TUNINGS = {
     ['6 cuerdas', ['B', 'E', 'A', 'D', 'G', 'C']],
   ],
 };
+// La batería no tiene ayuda visual, así que kindOf no la nombra; lleva ritmos en lugar de riffs.
+export const isDrums = (inst) => /bater|drum|percu/i.test(inst);
 export function kindOf(inst) {
   if (/guitar/i.test(inst)) return 'guitarra';
   if (/bajo|bass/i.test(inst)) return 'bajo';

@@ -452,4 +452,50 @@ t('limpieza: lo que el riff debe se guarda solo si es un entero entre -11 y 11 q
   assert.equal('lag' in R.cleanRiff(good()), false);
 });
 
+// ---------- batería: un ritmo es un riff con piezas en lugar de cuerdas ----------
+const drumRiff = (o) => ({ id: 'd1', inst: 'Batería', name: 'RITMO A', order: 1000, tuning: R.KIT.slice(), bars: 1, div: 8, steps: [{ 1: 1, 7: 1 }, { 7: 1 }, { 3: 2, 7: 4 }],
+  notes: [{ p: 0, s: 1, f: 1 }, { p: 0, s: 7, f: 1 }, { p: 2, s: 7, f: 1 }, { p: 4, s: 3, f: 2 }, { p: 4, s: 7, f: 4 }], updatedBy: 'Ana', updatedAt: 5, ...o });
+const dcl = (o) => R.cleanRiff(JSON.parse(JSON.stringify(drumRiff(o))));
+t('batería: las piezas van de la más grave a la más aguda en la partitura, y se reconocen', () => {
+  assert.deepEqual(R.KIT, ['HP', 'BD', 'FT', 'SN', 'T2', 'T1', 'RD', 'HH', 'CR']);
+  assert.equal(R.isKit(R.KIT), true);
+  assert.equal(R.isKit(['BD', 'SN', 'HH']), true);
+  for (const x of [STD, [], ['BD', 'BD'], ['BD', 'XX'], ['BD', 5], null, 'BD', ['E', 'BD']]) assert.equal(R.isKit(x), false);
+  assert.deepEqual(R.KIT.map((c) => R.DRUMS[c][1]), [-1, 1, 3, 5, 6, 7, 8, 9, 10]); // su lugar en el pentagrama, de abajo hacia arriba
+});
+t('batería: los renglones del pentagrama, de arriba a abajo, con sus cinco líneas', () => {
+  const rows = R.drumRows(R.KIT);
+  assert.deepEqual(rows.map((r) => r.pos), [10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, -1]);
+  assert.deepEqual(rows.filter((r) => r.line).map((r) => r.pos), [8, 6, 4, 2, 0]);
+  assert.deepEqual(rows.map((r) => (r.s < 0 ? '-' : R.KIT[r.s])), ['CR', 'HH', 'RD', 'T1', 'T2', 'SN', '-', 'FT', '-', 'BD', '-', 'HP']);
+  assert.deepEqual(R.drumRows(['BD', 'SN']).map((r) => r.s), [-1, -1, -1, -1, -1, 1, -1, -1, -1, 0, -1, -1]); // un juego más chico usa los mismos lugares
+});
+t('batería: un ritmo válido pasa la limpieza sin cambios', () => {
+  assert.deepEqual(R.cleanRiff(drumRiff()), drumRiff());
+});
+t('batería: el golpe solo puede ser 1 normal, 2 acento, 3 fantasma o 4 abierto; lo demás se quita', () => {
+  const c = dcl({ steps: [{ 1: 0, 7: 5 }, { 3: 3, 7: 24 }, { 8: 2, 9: 1 }], notes: [{ p: 0, s: 1, f: 0 }, { p: 1, s: 3, f: 3 }, { p: 2, s: 7, f: 9 }, { p: 3, s: 8, f: 4 }, { p: 4, s: 9, f: 1 }] });
+  assert.deepEqual(c.steps, [{}, { 3: 3 }, { 8: 2 }]);
+  assert.deepEqual(c.notes, [{ p: 1, s: 3, f: 3 }, { p: 3, s: 8, f: 4 }]);
+});
+t('batería: no guarda segunda voz, otras posiciones ni deuda de tono', () => {
+  const c = dcl({ harm: { iv: '3u', root: 'E', scale: 'mix' }, alts: [{ df: 2, ds: 0 }], lag: -2 });
+  assert.equal('harm' in c, false); assert.equal('alts' in c, false); assert.equal('lag' in c, false);
+});
+t('batería: un juego con piezas que no existen o mezclado con cuerdas no se acepta', () => {
+  assert.equal(dcl({ tuning: ['BD', 'XX', 'SN', 'HH'] }), null);
+  assert.equal(dcl({ tuning: ['E', 'A', 'D', 'BD'] }), null);
+  assert.equal(dcl({ tuning: ['BD', 'BD', 'SN', 'HH'] }), null);
+});
+t('batería: grabar el ritmo acomoda los golpes igual que las pisadas de un riff', () => {
+  const a = R.analyzeTake({ times: [0, 300, 600], beatMs: 600, bars: 1, multi: false, steps: drumRiff().steps, hand: 3, strings: R.KIT.length });
+  assert.deepEqual(R.cellsToNotes(a.cells), [{ p: 0, s: 1, f: 1 }, { p: 0, s: 7, f: 1 }, { p: 2, s: 7, f: 1 }, { p: 4, s: 3, f: 2 }, { p: 4, s: 7, f: 4 }]);
+  assert.deepEqual(R.stepsRhythm(drumRiff().steps, a.cells, R.KIT.length), [0, 2, 4]);
+});
+t('nombre de un ritmo nuevo: RITMO A, B... sin repetir; el de un riff sigue igual', () => {
+  assert.equal(R.riffName([], 'RITMO'), 'RITMO A');
+  assert.equal(R.riffName(['ritmo a', 'RITMO B'], 'RITMO'), 'RITMO C');
+  assert.equal(R.riffName(['RIFF A']), 'RIFF B');
+});
+
 console.log(n + ' pruebas de riffs pasaron');

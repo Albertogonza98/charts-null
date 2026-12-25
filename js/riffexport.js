@@ -46,9 +46,13 @@ function track(events) {
 export function riffMidi({ title, bars, tempo, kind, voices }) {
   const us = Math.round(60000000 / bpmOf(tempo)), vs = (Array.isArray(voices) ? voices : []).slice(0, 2);
   const tracks = [track([[0, 1, meta(3, text(title))], [0, 1, meta(0x51, [(us >> 16) & 255, (us >> 8) & 255, us & 255])], [0, 1, meta(0x58, [4, 2, 24, 8])]])];
-  vs.forEach((v, ch) => {
-    const ev = [[0, 1, meta(3, text(v.name))], [0, 1, [0xc0 | ch, PROGRAM[kind] ?? PROGRAM.guitarra]]];
-    riffEvents(v.notes, bars).forEach((e) => e.notes.forEach((q) => { ev.push([e.p * TICK, 2, [0x90 | ch, q.m, 90]]); ev.push([(e.p + e.len) * TICK, 0, [0x80 | ch, q.m, 0]]); }));
+  // La batería va en el canal de percusión (el 10, que aquí es el 9), donde cada nota es una pieza y no hay instrumento que
+  // elegir; la fuerza sale del tipo de golpe (v: 2 acento, 3 fantasma). Cada golpe dura una semicorchea.
+  const drum = kind === 'bateria', VEL = { 2: 124, 3: 48 };
+  vs.forEach((v, i) => {
+    const ch = drum ? 9 : i, ev = [[0, 1, meta(3, text(v.name))]];
+    if (!drum) ev.push([0, 1, [0xc0 | ch, PROGRAM[kind] ?? PROGRAM.guitarra]]);
+    riffEvents(v.notes, bars).forEach((e) => e.notes.forEach((q) => { ev.push([e.p * TICK, 2, [0x90 | ch, q.m, drum ? VEL[q.v] || 96 : 90]]); ev.push([(e.p + (drum ? 1 : e.len)) * TICK, 0, [0x80 | ch, q.m, 0]]); }));
     tracks.push(track(ev));
   });
   return new Uint8Array([0x4d, 0x54, 0x68, 0x64, ...u32(6), ...u16(1), ...u16(tracks.length), ...u16(PPQ), ...tracks.flat()]);
