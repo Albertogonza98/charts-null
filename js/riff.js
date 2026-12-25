@@ -172,12 +172,9 @@ const filled = (steps) => steps.map((s, i) => (Object.keys(s).length ? i : -1)).
 // De los toques grabados (ms desde el primer tiempo) y las pisadas escritas sale el riff con tiempo.
 // steps se corta primero a `hand` (las escritas a mano): las que agregó un análisis anterior no cuentan.
 // multi: la toma son varias vueltas del riff y se usa la más parecida a las demás (o la que diga pick).
-export function analyzeTake({ times: raw, beatMs, bars, multi, pick, steps: given, hand, strings }) {
-  if (!Array.isArray(raw) || !raw.length || !(beatMs > 0)) return null;
-  const sx = beatMs / 4, steps = (given || []).map((x) => ({ ...x }));
-  if (!(hand >= 0) || hand > steps.length) hand = steps.length;
-  steps.length = hand;
-  const N = filled(steps).length; if (!N) return null;
+// Los toques de una toma, ya en casillas: {passes, best, use, taps, off}. Lo comparten el riff entero y la pista sola de batería.
+function takePasses(raw, beatMs, bars, multi, pick) {
+  const sx = beatMs / 4;
   // 1. Desfase parejo: si casi todos los toques caen igual de tarde (o antes) respecto a la cuadrícula, se compensa.
   let C = 0, S = 0;
   raw.forEach((t) => { const a = 2 * Math.PI * (((t % sx) + sx) % sx) / sx; C += Math.cos(a); S += Math.sin(a); });
@@ -198,7 +195,16 @@ export function analyzeTake({ times: raw, beatMs, bars, multi, pick, steps: give
   const dist = (x, y) => { const X = new Set(x), Y = new Set(y); let d = 0; X.forEach((q) => { if (!Y.has(q)) d++; }); Y.forEach((q) => { if (!X.has(q)) d++; }); return d; };
   let best = 0, bestD = Infinity;
   passes.forEach((x, i) => { const d = passes.reduce((acc, y) => acc + dist(x, y), 0); if (d < bestD) { bestD = d; best = i; } });
-  const use = pick != null && passes[pick] ? pick : best, taps = passes[use];
+  const use = pick != null && passes[pick] ? pick : best;
+  return { passes, best, use, taps: passes[use], off };
+}
+export function analyzeTake({ times: raw, beatMs, bars, multi, pick, steps: given, hand, strings }) {
+  if (!Array.isArray(raw) || !raw.length || !(beatMs > 0)) return null;
+  const steps = (given || []).map((x) => ({ ...x }));
+  if (!(hand >= 0) || hand > steps.length) hand = steps.length;
+  steps.length = hand;
+  const N = filled(steps).length; if (!N) return null;
+  const { passes, best, use, taps, off } = takePasses(raw, beatMs, bars, multi, pick);
   // 4. Más toques que pisadas escritas: las que faltan se agregan repitiendo la última.
   // Sin pasar del máximo de columnas: lo que no cabe se queda sin pisada, en vez de que la limpieza al leer corte otras.
   const extra = Math.min(Math.max(0, MAXCOLS - steps.length), Math.max(0, taps.length - N)), last = steps[filled(steps)[N - 1]];
@@ -209,6 +215,31 @@ export function analyzeTake({ times: raw, beatMs, bars, multi, pick, steps: give
   if (!multi && taps.length) { const need = Math.ceil((taps[taps.length - 1] + 1) / 16); nb = BARS.find((x) => x >= need) || 8; }
   // la cuadrícula se elige sola: 16 casillas si algún toque cayó entre corcheas
   return { steps, hand, cells, bars: nb, div: taps.some((x) => x % 2) ? 16 : 8, passes, best, pick: use, off: Math.round(off), extra, used: taps.length, written: N };
+}
+
+// Batería, una pieza a la vez: los toques de la toma son los golpes de la pieza s (con el tipo v) y reemplazan solo lo que esa
+// pieza tenía; lo demás del ritmo queda igual. No usa las pisadas escritas: cada toque es un golpe. No acorta el ritmo.
+export function analyzeTrack({ times: raw, beatMs, bars, multi, pick, s, v, cells: given, strings }) {
+  if (!Array.isArray(raw) || !raw.length || !(beatMs > 0) || !isInt(s) || s < 0 || !(s < strings) || !hitOk(v)) return null;
+  const { passes, best, use, taps, off } = takePasses(raw, beatMs, bars, multi, pick), cells = {};
+  for (const k in given || {}) if (+k.split(',')[1] !== s) cells[k] = given[k];
+  taps.forEach((pos) => { cells[pos + ',' + s] = v; });
+  let nb = bars;
+  if (!multi && taps.length) { const need = Math.ceil((taps[taps.length - 1] + 1) / 16); nb = Math.max(bars, BARS.find((x) => x >= need) || 8); }
+  return { cells, bars: nb, div: Object.keys(cells).some((k) => parseInt(k, 10) % 2) ? 16 : 8, passes, best, pick: use, off: Math.round(off), used: taps.length };
+}
+// Llena la pieza s con un patrón en todos los compases, sin grabar: 'q' negras, 'e' corcheas, 's' semicorcheas, 'b' los
+// tiempos 2 y 4, 'x' la vacía. Solo cambia esa pieza y regresa otra tabla; con un patrón o un golpe que no existe, la misma.
+const FILLS = { q: [0, 4], e: [0, 2], s: [0, 1], b: [4, 8] };
+export const FILLNAMES = { q: 'Negras', e: 'Corcheas', s: 'Semicorcheas', b: 'Tiempos 2 y 4', x: 'Vaciar' };
+export function fillTrack(cells, s, v, bars, pat) {
+  const out = { ...(cells || {}) }, f = Object.hasOwn(FILLS, pat) ? FILLS[pat] : null;
+  if (!isInt(s) || s < 0 || (pat !== 'x' && (!f || !hitOk(v)))) return out;
+  for (const k in out) if (+k.split(',')[1] === s) delete out[k];
+  if (!f) return out;
+  const n = Math.max(1, Math.min(MAXBARS, isInt(bars) ? bars : 1)) * 16;
+  for (let p = f[0]; p < n; p += f[1]) out[p + ',' + s] = v;
+  return out;
 }
 
 // ---------- mover y pegar ----------

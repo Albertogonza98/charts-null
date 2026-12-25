@@ -566,4 +566,53 @@ t('dibujo: los nombres de las piezas y la clave solo van si se piden', () => {
   assert.ok(a.W > b.W);
 });
 
+// ---------- batería: una pista (una pieza) a la vez ----------
+// Índices en R.KIT: 1 bombo, 3 tarola, 7 hi-hat.
+const HATS = { '0,7': 1, '2,7': 1, '4,7': 1, '6,7': 1, '8,7': 1, '10,7': 1, '12,7': 1, '14,7': 1 };
+t('pista: grabar el bombo aparte lo pone en su tiempo y deja el hi-hat como estaba', () => {
+  const a = R.analyzeTrack({ times: [0, 900, 1200], beatMs: 600, bars: 1, multi: false, s: 1, v: 1, cells: HATS, strings: R.KIT.length });
+  assert.deepEqual(R.cellsToNotes(a.cells).filter((q) => q.s === 1), [{ p: 0, s: 1, f: 1 }, { p: 6, s: 1, f: 1 }, { p: 8, s: 1, f: 1 }]);
+  assert.deepEqual(R.cellsToNotes(a.cells).filter((q) => q.s === 7).length, 8);
+  assert.equal(a.used, 3); assert.equal(a.bars, 1); assert.equal(a.div, 8);
+});
+t('pista: volver a grabar una pieza reemplaza solo lo de esa pieza', () => {
+  const first = R.analyzeTrack({ times: [0, 600], beatMs: 600, bars: 1, multi: false, s: 3, v: 2, cells: HATS, strings: 9 }).cells;
+  const again = R.analyzeTrack({ times: [600, 1800], beatMs: 600, bars: 1, multi: false, s: 3, v: 1, cells: first, strings: 9 }).cells;
+  assert.deepEqual(R.cellsToNotes(again).filter((q) => q.s === 3), [{ p: 4, s: 3, f: 1 }, { p: 12, s: 3, f: 1 }]);
+  assert.equal(R.cellsToNotes(again).filter((q) => q.s === 7).length, 8);
+});
+t('pista: no acorta el ritmo que ya había, y pasa a 16 casillas si un toque o lo que ya había cae entre corcheas', () => {
+  const two = R.analyzeTrack({ times: [0], beatMs: 600, bars: 2, multi: false, s: 1, v: 1, cells: { '20,7': 1 }, strings: 9 });
+  assert.equal(two.bars, 2); assert.equal(two.cells['20,7'], 1);
+  assert.equal(R.analyzeTrack({ times: [0, 150], beatMs: 600, bars: 1, multi: false, s: 1, v: 1, cells: {}, strings: 9 }).div, 16);
+  assert.equal(R.analyzeTrack({ times: [0], beatMs: 600, bars: 1, multi: false, s: 1, v: 1, cells: { '3,7': 1 }, strings: 9 }).div, 16);
+});
+t('pista: con varias vueltas se usa la más pareja, o la que se elija', () => {
+  const L = 2400, times = [0, 1200, L, L + 1200, 2 * L, 2 * L + 900]; // dos vueltas iguales y una distinta
+  const a = R.analyzeTrack({ times, beatMs: 600, bars: 1, multi: true, s: 1, v: 1, cells: HATS, strings: 9 });
+  assert.equal(a.passes.length, 3);
+  assert.deepEqual(R.cellsToNotes(a.cells).filter((q) => q.s === 1).map((q) => q.p), [0, 8]);
+  const b = R.analyzeTrack({ times, beatMs: 600, bars: 1, multi: true, pick: 2, s: 1, v: 1, cells: a.cells, strings: 9 });
+  assert.deepEqual(R.cellsToNotes(b.cells).filter((q) => q.s === 1).map((q) => q.p), [0, 6]);
+});
+t('pista: datos que no sirven no cambian nada', () => {
+  for (const o of [{ s: 9 }, { s: -1 }, { s: 1.5 }, { v: 0 }, { v: 5 }, { times: [] }]) assert.equal(R.analyzeTrack({ times: [0], beatMs: 600, bars: 1, multi: false, s: 1, v: 1, cells: HATS, strings: 9, ...o }), null);
+});
+t('pista: llenarla con negras, corcheas, semicorcheas o los tiempos 2 y 4, en todos los compases, sin tocar las demás', () => {
+  const ps = (c, s) => R.cellsToNotes(c).filter((q) => q.s === s).map((q) => q.p);
+  assert.deepEqual(ps(R.fillTrack({ '3,1': 1 }, 7, 1, 2, 'q'), 7), [0, 4, 8, 12, 16, 20, 24, 28]);
+  assert.deepEqual(ps(R.fillTrack({}, 7, 1, 1, 'e'), 7), [0, 2, 4, 6, 8, 10, 12, 14]);
+  assert.equal(ps(R.fillTrack({}, 7, 1, 1, 's'), 7).length, 16);
+  assert.deepEqual(R.cellsToNotes(R.fillTrack(HATS, 3, 2, 1, 'b')).filter((q) => q.s === 3), [{ p: 4, s: 3, f: 2 }, { p: 12, s: 3, f: 2 }]);
+  assert.equal(ps(R.fillTrack(HATS, 3, 2, 1, 'b'), 7).length, 8);
+  assert.deepEqual(ps(R.fillTrack({ '3,1': 1 }, 7, 1, 2, 'q'), 1), [3]);
+});
+t('pista: vaciarla quita solo esa pieza; un patrón que no existe o un golpe inválido no cambian nada', () => {
+  assert.deepEqual(R.fillTrack({ ...HATS, '0,1': 1 }, 7, 1, 1, 'x'), { '0,1': 1 });
+  assert.deepEqual(R.fillTrack(HATS, 7, 1, 1, 'zz'), HATS);
+  assert.deepEqual(R.fillTrack(HATS, 7, 9, 1, 'q'), HATS);
+  assert.deepEqual(R.fillTrack(null, 7, 1, 1, 'x'), {});
+  const src = { '0,7': 1 }; R.fillTrack(src, 7, 1, 1, 'e'); assert.deepEqual(src, { '0,7': 1 }); // no toca lo que recibe
+});
+
 console.log(n + ' pruebas de riffs pasaron');

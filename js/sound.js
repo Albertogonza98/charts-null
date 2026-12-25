@@ -86,9 +86,10 @@ function drumBuf(c, id) {
 // Toca golpes de batería juntos: [[pieza, tipo]], con tipo 1 normal, 2 acento, 3 fantasma, 4 abierto (hi-hat).
 // Cerrar el hi-hat (con la baqueta o con el pie) corta el abierto que siga sonando.
 let openHat = null;
-export function playDrum(hits) {
+// at: el momento en el reloj del audio (para programar por adelantado); sin él, suena ya.
+export function playDrum(hits, at) {
   const c = audio(); if (!c || !Array.isArray(hits)) return false;
-  const t = c.currentTime + 0.03; let any = false;
+  const t = at > 0 ? Math.max(at, c.currentTime) : c.currentTime + 0.03; let any = false;
   hits.forEach(([code, v]) => {
     const id = code === 'HH' && v === 4 ? 'HO' : code; if (!Object.hasOwn(DLEN, id)) return;
     let b = cache.get('dr' + id); if (!b) { b = drumBuf(c, id); cache.set('dr' + id, b); }
