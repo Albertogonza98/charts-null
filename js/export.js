@@ -46,6 +46,7 @@ function makePdf(c){
   y+=18;d.setFontSize(10.5);d.text(lat(`Tempo: ${c.tempo} BPM    Compás: ${c.meter}    Tono: ${c.key}    Feel: ${c.feel}`+(nums?'    (números)':'')),M,y);
   y+=14;const f=d.splitTextToSize(lat('Forma: '+c.sections.map(s=>s.name).join(' - ')),W-2*M);d.text(f,M,y);y+=f.length*12+2;
   d.setLineWidth(1.2);d.line(M,y,W-M,y);y+=18;
+  if(c.riffs&&c.riffs.length)y=pdfRiffs(d,c.riffs,y,{W,H,M});
   const last=c.sections.length-1;
   c.sections.forEach((s,i)=>{
     const rows=Math.max(1,Math.ceil(s.bars.length/4)),notes=(s.drums?1:0)+(s.bass?1:0)+(s.nav?1:0)+(s.notes?1:0)+(s.tab?String(s.tab).split('\n').length:0);
@@ -91,6 +92,42 @@ function makePdf(c){
   return d.output('blob');
 }
 
+
+// Los riffs de la parte, antes de las secciones: la tablatura (dos compases por renglón) con el nombre de cada acorde arriba.
+// Cada riff trae {name,tuning,bars,parts:[{label,cells,chords}]}: el riff y sus otras posiciones. Regresa la y donde sigue la hoja.
+function pdfRiffs(d,riffs,y,{W,H,M}){
+  const LAB=16,bw=(W-2*M-LAB)/2,cw=bw/16,sp=8.5;
+  d.setTextColor(20,20,20);d.setFont('helvetica','bold');d.setFontSize(12.5);d.text('RIFFS',M,y+1);y+=8;
+  riffs.forEach(r=>{
+    const tun=Array.isArray(r.tuning)?r.tuning:[],n=tun.length,bars=Math.max(1,Math.min(64,+r.bars||1)),hh=(n-1)*sp,rowH=14+hh+15;if(!n)return;
+    (r.parts||[]).forEach((p,pi)=>{
+      const cells=p.cells||{},rows=Math.ceil(bars/2);
+      for(let w=0;w<rows;w++){
+        if(y+(w?0:14)+rowH>H-M+6){d.addPage();y=M}
+        if(!w){y+=10;d.setTextColor(20,20,20);
+          if(!pi){d.setFont('helvetica','bolditalic');d.setFontSize(11.5);const t=lat(r.name);d.setTextColor(170,30,20);d.text(t,M,y);const tw=d.getTextWidth(t);d.setTextColor(110,110,110);d.setFont('helvetica','normal');d.setFontSize(8.5);d.text(lat(bars+(bars===1?' compás':' compases')+' · afinación '+tun.join(' ')),M+tw+8,y)}
+          else{d.setFont('helvetica','bold');d.setFontSize(9);d.setTextColor(90,90,90);d.text(lat(p.label),M,y)}
+          y+=4}
+        const nb=Math.min(2,bars-w*2),x0=M+LAB,top=y+14,x1=x0+nb*bw;
+        d.setDrawColor(215,215,215);d.setLineWidth(.4);for(let q=1;q<nb*4;q++)if(q%4)d.line(x0+q*4*cw,top,x0+q*4*cw,top+hh);
+        d.setDrawColor(120,120,120);d.setLineWidth(.5);for(let s=0;s<n;s++){const ys=top+(n-1-s)*sp;d.line(x0,ys,x1,ys)}
+        d.setDrawColor(20,20,20);d.setLineWidth(.9);for(let b=0;b<=nb;b++)d.line(x0+b*bw,top,x0+b*bw,top+hh);
+        d.setFont('helvetica','bold');d.setFontSize(7);d.setTextColor(120,120,120);
+        for(let s=0;s<n;s++)d.text(lat(tun[s]),M+LAB-5,top+(n-1-s)*sp+2.4,{align:'right'});
+        d.setFont('helvetica','normal');d.setFontSize(6.5);for(let q=0;q<nb*4;q++)d.text(String(q%4+1),x0+(q*4+.5)*cw,top+hh+9,{align:'center'});
+        d.setFont('helvetica','bold');d.setFontSize(9);d.setTextColor(20,20,20);
+        for(const k of Object.keys(cells)){const[pp,s]=k.split(',').map(Number),i=pp-w*32;if(!Number.isInteger(pp)||!Number.isInteger(s)||s<0||s>=n||i<0||i>=nb*16)continue;
+          const t=lat(cells[k]),tw=d.getTextWidth(t),x=x0+(i+.5)*cw,ys=top+(n-1-s)*sp;d.setFillColor(255,255,255);d.rect(x-tw/2-1,ys-3.6,tw+2,7.2,'F');d.text(t,x,ys+3.1,{align:'center'})}
+        d.setFontSize(9.5);let end=-1e9;
+        (p.chords||[]).forEach(ch=>{const i=ch.p-w*32;if(!ch.show||i<0||i>=nb*16)return;const t=lat(ch.name),x=Math.max(x0+i*cw+1,end+4);d.text(t,x,top-4);end=x+d.getTextWidth(t)});
+        y+=rowH;
+      }
+    });
+    y+=6;
+  });
+  d.setDrawColor(20,20,20);d.setLineWidth(.6);d.line(M,y-4,W-M,y-4);d.setTextColor(20,20,20);
+  return y+16;
+}
 
 export function parseText(txt){
   const lines=String(txt||'').replace(/\r/g,'').split('\n');

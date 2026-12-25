@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import * as T from '../js/theory.js';
 import * as H from '../js/harmony.js';
-import { chordTones } from '../js/instruments.js';
+import { chordTones, nameNotes } from '../js/instruments.js';
 
 let n = 0;
 function t(name, fn) { fn(); n++; console.log('ok  ' + name); }
@@ -337,6 +337,71 @@ t('pendientes: la vista de intervalos usa el nombre que da el cifrado', () => {
   const pn = txt(pianoSVG({ ct, key: 'E', showScale: false, labels: 'iv', picks: new Set() }));
   assert.ok(fb.includes('#9') && !fb.includes('b3'), fb.join(' '));
   assert.ok(pn.includes('#9') && !pn.includes('b3'), pn.join(' '));
+});
+
+// ---------- nombre de un acorde a partir de sus notas ----------
+const PC = { C: 0, 'C#': 1, Db: 1, D: 2, Eb: 3, E: 4, F: 5, 'F#': 6, G: 7, 'G#': 8, Ab: 8, A: 9, Bb: 10, B: 11 };
+const nn = (notes, key = 'C') => { const l = notes.split(' ').map((x) => PC[x]); return nameNotes(l, l[0], key); };
+t('nombre: los acordes de siempre siguen saliendo igual', () => {
+  assert.equal(nn('C E G'), 'C'); assert.equal(nn('A C E'), 'Am'); assert.equal(nn('G B D F'), 'G7');
+  assert.equal(nn('D G B'), 'G/D'); assert.equal(nn('C F A'), 'F/C'); assert.equal(nn('E B'), 'E5');
+  assert.equal(nn('A C# G'), 'A7'); assert.equal(nn('B D F A'), 'Bm7b5'); assert.equal(nn('C D G'), 'Csus2');
+});
+t('nombre: acordes con séptima sin quinta y con tensiones', () => {
+  assert.equal(nn('E G# D G', 'E'), 'E7#9');     // el del RIFF A: séptima con novena aumentada
+  assert.equal(nn('E G# D F#', 'E'), 'E9');      // novena sin la quinta
+  assert.equal(nn('C E Bb Db'), 'C7b9');
+  assert.equal(nn('C E G# Bb'), 'C7#5');
+  assert.equal(nn('C E Bb A'), 'C13');
+  assert.equal(nn('C E G Bb F#'), 'C7#11');
+  assert.equal(nn('C E B D'), 'Cmaj9');
+  assert.equal(nn('A C G B'), 'Am9');
+  assert.equal(nn('A C G D'), 'Am11');
+});
+t('nombre: sextas, notas agregadas y suspendidos', () => {
+  assert.equal(nn('C E G A D'), 'C69');
+  assert.equal(nn('C D E'), 'Cadd9');
+  assert.equal(nn('C F G Bb D'), 'C9sus4');
+  assert.equal(nn('E B D'), 'E7(no3)');
+});
+t('nombre: el bajo que no es la tónica va después de la diagonal', () => {
+  assert.equal(nn('G# E D G', 'E'), 'E7#9/G#');
+  assert.equal(nn('B E G# D F#', 'E'), 'E9/B');
+});
+t('nombre: lo que no es un acorde no recibe nombre', () => {
+  assert.equal(nn('C'), null);
+  assert.equal(nn('C E'), null);          // dos notas: solo se nombra la quinta
+  assert.equal(nn('C C# D'), null);       // tres notas pegadas
+  assert.equal(nn('G B E Bb'), null);     // sexta con novena aumentada y sin séptima: no es una lectura útil
+  assert.equal(nameNotes([], null, 'C'), null);
+});
+
+// ---------- los acordes de un riff ----------
+// Afinación D A D G B E (la sexta en Re), como en la canción de ejemplo.
+const DROP = [38, 45, 50, 55, 59, 64];
+const E7s9 = (p) => ({ [p + ',1']: 7, [p + ',2']: 6, [p + ',3']: 7, [p + ',4']: 8 }), E9 = (p) => ({ [p + ',1']: 7, [p + ',2']: 6, [p + ',3']: 7, [p + ',4']: 7 });
+t('riff: cada tiempo con su acorde, y cuáles se escriben', () => {
+  const cells = { ...E7s9(0), ...E7s9(4), ...E7s9(6), ...E9(14), ...E9(18), ...E9(22), '26,0': 2 };
+  const c = H.riffChords(cells, DROP, 'E');
+  assert.deepEqual(c.map((x) => [x.p, x.name, x.show]), [[0, 'E7#9', true], [4, 'E7#9', false], [6, 'E7#9', false], [14, 'E9', true], [18, 'E9', true], [22, 'E9', false]]);
+});
+t('riff: una nota suelta entre dos acordes iguales hace que el nombre se repita', () => {
+  const c = H.riffChords({ ...E9(0), '2,0': 2, ...E9(4) }, DROP, 'E');
+  assert.deepEqual(c.map((x) => [x.p, x.show]), [[0, true], [4, true]]);
+});
+t('riff: sin acordes (pura nota suelta) no sale nada, y los datos raros no truenan', () => {
+  assert.deepEqual(H.riffChords({ '0,0': 5, '4,1': 7 }, DROP, 'C'), []);
+  assert.deepEqual(H.riffChords({}, DROP, 'C'), []);
+  assert.deepEqual(H.riffChords(null, DROP, 'C'), []);
+  assert.deepEqual(H.riffChords({ '0,9': 5, 'x': 1 }, DROP, 'C'), []);
+});
+t('riff: cada acorde dice sus notas, de la grave a la aguda y sin repetir', () => {
+  const c = H.riffChords({ ...E7s9(0), '0,5': 0 }, DROP, 'E');
+  assert.deepEqual(c[0].notes, ['E', 'G#', 'D', 'G']);
+});
+t('riff: la lista de acordes distintos, en orden', () => {
+  const cells = { ...E7s9(0), ...E9(8), ...E7s9(16), ...E9(24) };
+  assert.deepEqual(H.chordList(H.riffChords(cells, DROP, 'E')), ['E7#9', 'E9']);
 });
 
 console.log(n + ' pruebas de armonía pasaron');

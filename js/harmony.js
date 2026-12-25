@@ -1,7 +1,7 @@
 // Armonía del chart: cómo se escribe cada nota, qué escalas le quedan a un acorde, el análisis de la canción en orden,
 // qué acordes pueden seguir y qué bajos se pueden mover. Funciones puras: sin DOM y sin estado.
 import { chord, qtype, pcOf, nm, parseKey, keyLabel, DIA, KEYS, tok, toks, roman, judge, palette } from './theory.js';
-import { chordTones } from './instruments.js';
+import { chordTones, nameNotes } from './instruments.js';
 
 // ---------- nombres de notas ----------
 const LET = 'CDEFGAB', NAT = [0, 2, 4, 5, 7, 9, 11];
@@ -248,3 +248,26 @@ export function bassMoves({ key, active, next }) {
   }
   return rows;
 }
+
+// ---------- los acordes de un riff ----------
+// cells['<p>,<cuerda>'] = traste y sm la altura de cada cuerda al aire: regresa, por cada tiempo donde suenan dos notas o más
+// que forman un acorde, {p, name, notes, show}. notes son sus notas de la grave a la aguda, sin repetir. show dice si ese
+// nombre se escribe: cuando cambia, y en el primero de cada compás.
+export function riffChords(cells, sm, key) {
+  const by = new Map(), int = Number.isInteger;
+  for (const k of Object.keys(cells || {})) {
+    const [p, s] = k.split(',').map(Number), f = cells[k];
+    if (!int(p) || p < 0 || !int(s) || s < 0 || s >= sm.length || !int(f)) continue;
+    if (!by.has(p)) by.set(p, []);
+    by.get(p).push(sm[s] + f);
+  }
+  const out = []; let prev = null, bar = -1;
+  for (const p of [...by.keys()].sort((a, b) => a - b)) {
+    const ms = by.get(p).sort((a, b) => a - b), name = ms.length > 1 ? nameNotes(ms.map((m) => m % 12), ms[0] % 12, key) : null, b = Math.floor(p / 16);
+    if (name) out.push({ p, name, notes: [...new Set(ms.map((m) => nm(m % 12, key)))], show: name !== prev || b !== bar });
+    prev = name; bar = b;
+  }
+  return out;
+}
+// Los acordes distintos de un riff, en el orden en que aparecen.
+export const chordList = (chords) => [...new Set((chords || []).map((c) => c.name))];

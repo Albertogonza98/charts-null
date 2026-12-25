@@ -133,6 +133,9 @@ export function nameNotes(pcsIn, bass, key) {
   const pcs = [...new Set(pcsIn)];
   if (pcs.length < 2 || (pcs.length === 2 && (pcs[1] - pcs[0] + 12) % 12 !== 7 && (pcs[0] - pcs[1] + 12) % 12 !== 7)) return null; // 2 notas: solo quinta (power chord)
   const roots = bass != null ? [bass, ...pcs.filter((p) => p !== bass)] : pcs;
+  const shape = (r) => { const set = pcs.map((p) => (p - r + 12) % 12).sort((a, b) => a - b), f = SHAPES.find(([, ivs]) => ivs.length === set.length && set.every((v, i) => v === ivs[i])); return f ? nm(r, key) + f[0] + (bass != null && bass !== r ? '/' + nm(bass, key) : '') : null; };
+  // El bajo como tónica va primero: B D F A con Si abajo es Bm7b5, no Dm6/B.
+  if (bass != null) { const own = shape(bass); if (own) return own; const clean = anyChord(pcs, [bass], bass, key, 0); if (clean) return clean; }
   for (const [q, ivs] of SHAPES) {
     if (ivs.length !== pcs.length) continue;
     for (const r of roots) {
@@ -140,7 +143,34 @@ export function nameNotes(pcsIn, bass, key) {
       if (set.every((v, i) => v === ivs[i])) return nm(r, key) + q + (bass != null && bass !== r ? '/' + nm(bass, key) : '');
     }
   }
-  return null;
+  return anyChord(pcs, roots, bass, key, 2);
+}
+// Lo que no está en la tabla de formas: el nombre se arma por intervalos (tercera, séptima, tensiones) para cada tónica posible
+// y gana la que necesita menos explicaciones. null si ninguna lectura cuesta max o menos.
+function anyChord(pcs, roots, bass, key, max) {
+  let best = null;
+  roots.forEach((r, i) => {
+    const I = new Set(pcs.map((p) => (p - r + 12) % 12)), h = (x) => I.has(x);
+    const maj = h(4), min = !maj && h(3), sus4 = !maj && !min && h(5), sus2 = !maj && !min && !sus4 && h(2), third = maj || min;
+    const sev = h(10) ? '' : h(11) ? 'maj' : null, nine = h(2) && !sus2, elev = h(5) && !sus4, six = h(9), alt = [];
+    let pen = i ? 1 : 0, q = '';
+    if (h(10) && h(11)) pen += 3;
+    if (sev != null) q = sev + (six ? '13' : elev && min ? '11' : nine ? '9' : '7');
+    else if (six) q = nine ? '69' : '6';
+    else if (nine) { q = 'add9'; pen++; }
+    if (elev && !(min && sev != null && !six)) { alt.push('add11'); pen++; }
+    if (h(1)) alt.push('b9');
+    if (maj && h(3)) alt.push('#9');
+    if (h(6)) alt.push(h(7) ? '#11' : 'b5');
+    if (h(8)) alt.push(h(7) ? 'b13' : '#5');
+    pen += alt.filter((a) => a[0] !== 'a').length;
+    if (sus4 || sus2) pen++;
+    if (!third && !sus4 && !sus2) { if (!q && !alt.length) return; pen += 2; alt.push('(no3)'); }
+    if (sev == null && alt.some((a) => a === 'b9' || a === '#9' || a === '#11' || a === 'b13')) pen += 2; // tensiones sin séptima: mala lectura
+    const name = nm(r, key) + (min ? 'm' : '') + q + alt.join('') + (sus4 ? 'sus4' : sus2 ? 'sus2' : '') + (bass != null && bass !== r ? '/' + nm(bass, key) : '');
+    if (!best || pen < best.pen) best = { pen, name };
+  });
+  return best && best.pen <= max ? best.name : null;
 }
 
 // Texto para anotar en el compás a partir de lo que se tocó. El nombre sale de las notas tocadas, no del compás.

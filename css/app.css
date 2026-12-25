@@ -257,6 +257,9 @@ body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador
 .rfitem .rfv2{color:var(--mut);font-size:13.5px;margin:10px 0 4px}
 .rfitem .rfalt{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
 .rfitem .rfalt b{color:var(--ink)}
+.rfitem .rfch{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 2px;font-size:14px;color:var(--mut)}
+.rfitem .rfch b{color:var(--ink)}
+.rfitem .rfch small{font-size:12.5px}
 .rf .tabs2{display:flex;flex-wrap:wrap;gap:14px 0}
 .rf .tb{flex:1 1 380px;min-width:0;overflow-x:auto}
 .rf .tg{display:grid;align-items:stretch;border-right:2px solid var(--line)}
@@ -265,6 +268,9 @@ body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador
 .rf .tg>.sn0{border-right:0}
 .rf .bt{font:600 11px Archivo,sans-serif;color:var(--mut);text-align:center;padding:7px 0 6px;cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none;border-radius:3px 3px 0 0}
 .rf .bt.on{color:var(--ink);font-weight:700}
+.rf .cn{display:flex;min-width:0;height:20px;align-items:flex-end;overflow:visible;white-space:nowrap}
+.rf .cn.r{justify-content:flex-end}
+.rf .cn b{font:700 13.5px Archivo,sans-serif;color:var(--red);padding:0 2px}
 .rf .bt.ph{color:#fff;background:var(--red);border-radius:3px}
 .rf .bt.sel{background:rgba(255,90,70,.45);color:#fff}
 .rf .bt.ro{cursor:default;touch-action:auto;padding:2px 0 3px}

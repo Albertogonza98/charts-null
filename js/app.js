@@ -111,14 +111,16 @@ function paintRiffs() {
   if (fe && fe.tagName === 'INPUT' && box.contains(fe)) return; // no repintar mientras se escribe un nombre
   const list = riffsOf(S.tab);
   box.innerHTML = `<div class="rfhd"><h2>Riffs de ${esc(S.tab)}</h2><button type="button" id="rfnew">+ Nuevo riff</button></div>` + (list.length ? list.map((r) => {
-    const cells = RF.notesToCells(r.notes), d = { tuning: r.tuning, bars: r.bars, div: showDiv(r.div, cells) }, h2 = r.harm ? RF.harmCells(cells, stringMidis(kind, r.tuning), r.harm) : null;
+    const cells = RF.notesToCells(r.notes), d = { tuning: r.tuning, bars: r.bars, div: showDiv(r.div, cells) }, sm = stringMidis(kind, r.tuning), h2 = r.harm ? RF.harmCells(cells, sm, r.harm) : null;
+    const key = song()?.key || 'C', ch = H.riffChords(cells, sm, key);
     return `<div class="rfitem" data-rf="${esc(r.id)}"><div class="rfmeta"><b>${esc(r.name)}</b><small>${esc(r.bars)} ${r.bars === 1 ? 'compás' : 'compases'} · afinación ${esc(r.tuning.join(' '))}</small><span class="sp"></span>
       <button type="button" class="sm" data-rfa="play">${rfPlay === r.id ? '■ Parar' : '▶ Oír'}</button>${h2 ? `<button type="button" class="sm" data-rfa="both">${rfPlay === r.id + '|2' ? '■ Parar' : '▶ Oír las dos'}</button>` : ''}
       <button type="button" class="sm" data-rfa="edit">Editar</button><button type="button" class="sm" data-rfa="more" aria-expanded="${rfMore === r.id}" aria-label="Cambiar el nombre, duplicar, exportar o borrar ${esc(r.name)}">···</button></div>
       ${rfMore === r.id ? `<div class="rfmore"><input maxlength="40" value="${esc(r.name)}" aria-label="Nombre del riff" autocomplete="off"><button type="button" class="sm" data-rfa="rename">Guardar nombre</button><button type="button" class="sm" data-rfa="dup">Duplicar</button><button type="button" class="sm" data-rfa="mid">Bajar MIDI</button><button type="button" class="sm" data-rfa="xml">Bajar MusicXML</button><button type="button" class="sm ghost" data-rfa="del">Borrar</button></div>` : ''}
-      <div class="tabs2">${riffTabHTML(d, cells)}</div>
+      <div class="tabs2">${riffTabHTML(d, cells, false, ch)}</div>
+      ${ch.length ? `<p class="rfch"><span>Acordes:</span>${H.chordList(ch).map((nm) => { const w = H.degWords(nm, key); return `<span><b>${esc(nm)}</b> <small>${esc(ch.find((x) => x.name === nm).notes.join(' '))}${w ? ' · ' + esc(w) : ''}</small></span>`; }).join('')}</p>` : ''}
       ${h2 ? `<p class="rfv2">Segunda voz: ${esc(RF.harmLabel(r.harm))}${h2.miss ? ' · ' + esc(h2.miss) + ' nota(s) fuera del brazo' : ''}</p><div class="tabs2">${riffTabHTML(d, h2.cells, true)}</div>` : ''}
-      ${(r.alts || []).map((a, k) => { const ac = RF.altCells(cells, a, r.tuning.length); return `<p class="rfv2 rfalt"><b>Posición ${esc(k + 2)}</b> · ${esc(RF.altLabel(a))}${ac.miss ? ' · ' + esc(ac.miss) + ' nota(s) fuera del brazo' : ''} <button type="button" class="sm" data-rfa="alt" data-k="${esc(k)}">${rfPlay === r.id + '|a' + k ? '■ Parar' : '▶ Oír'}</button></p><div class="tabs2">${riffTabHTML(d, ac.cells)}</div>`; }).join('')}</div>`; }).join('')
+      ${(r.alts || []).map((a, k) => { const ac = RF.altCells(cells, a, r.tuning.length); return `<p class="rfv2 rfalt"><b>Posición ${esc(k + 2)}</b> · ${esc(RF.altLabel(a))}${ac.miss ? ' · ' + esc(ac.miss) + ' nota(s) fuera del brazo' : ''} <button type="button" class="sm" data-rfa="alt" data-k="${esc(k)}">${rfPlay === r.id + '|a' + k ? '■ Parar' : '▶ Oír'}</button></p><div class="tabs2">${riffTabHTML(d, ac.cells, false, H.riffChords(ac.cells, sm, key))}</div>`; }).join('')}</div>`; }).join('')
     : '<p>Todavía no hay riffs. Un riff se escribe una vez y se nombra en los compases donde va.</p>');
 }
 // Indicaciones de la parte: en guitarra y bajo, los nombres de sus riffs van en lugar de los "RIFF A" y "RIFF B" fijos.
@@ -232,6 +234,11 @@ const legacyPart = (inst) => {
     ls.subs = (x.barIds || []).map((id) => p?.bars?.[id] || '');
     const extra = (p?.notes || '').trim(); ls.notes = [ls.notes, extra && inst + ': ' + extra].filter(Boolean).join(' · ');
     ls.tab = p?.tab || ''; });
+  const kind = kindOf(inst);
+  if (kind === 'guitarra' || kind === 'bajo') L.riffs = riffsOf(inst).map((r) => {
+    const cells = RF.notesToCells(r.notes), sm = stringMidis(kind, r.tuning), one = (label, c) => ({ label, cells: c, chords: H.riffChords(c, sm, L.key || 'C') });
+    return { name: r.name, tuning: r.tuning, bars: r.bars, parts: [one('', cells), ...(r.alts || []).map((a, k) => one('Posición ' + (k + 2) + ' · ' + RF.altLabel(a), RF.altCells(cells, a, r.tuning.length).cells))] };
+  });
   return L;
 };
 function onParts(list) {
