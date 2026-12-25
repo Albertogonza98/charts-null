@@ -7,6 +7,7 @@ import { CONFIG } from './firebase-config.js';
 import { TUNINGS, kindOf, chordTones, fretboardSVG, pianoSVG, shapeText } from './instruments.js';
 import { play, stringMidis, keyMidi, chordMidis } from './sound.js';
 import * as RF from './riff.js';
+import { riffMidi, riffMusicXML, fileName } from './riffexport.js';
 import { riffTabHTML, playRiff, stopRiff, openRiffEditor, closeRiffEditor, riffEditorOpen, showDiv } from './riffed.js';
 
 const $ = (i) => document.getElementById(i);
@@ -113,8 +114,8 @@ function paintRiffs() {
     const cells = RF.notesToCells(r.notes), d = { tuning: r.tuning, bars: r.bars, div: showDiv(r.div, cells) }, h2 = r.harm ? RF.harmCells(cells, stringMidis(kind, r.tuning), r.harm) : null;
     return `<div class="rfitem" data-rf="${esc(r.id)}"><div class="rfmeta"><b>${esc(r.name)}</b><small>${esc(r.bars)} ${r.bars === 1 ? 'compás' : 'compases'} · afinación ${esc(r.tuning.join(' '))}</small><span class="sp"></span>
       <button type="button" class="sm" data-rfa="play">${rfPlay === r.id ? '■ Parar' : '▶ Oír'}</button>${h2 ? `<button type="button" class="sm" data-rfa="both">${rfPlay === r.id + '|2' ? '■ Parar' : '▶ Oír las dos'}</button>` : ''}
-      <button type="button" class="sm" data-rfa="edit">Editar</button><button type="button" class="sm" data-rfa="more" aria-expanded="${rfMore === r.id}" aria-label="Cambiar el nombre o borrar ${esc(r.name)}">···</button></div>
-      ${rfMore === r.id ? `<div class="rfmore"><input maxlength="40" value="${esc(r.name)}" aria-label="Nombre del riff" autocomplete="off"><button type="button" class="sm" data-rfa="rename">Guardar nombre</button><button type="button" class="sm ghost" data-rfa="del">Borrar</button></div>` : ''}
+      <button type="button" class="sm" data-rfa="edit">Editar</button><button type="button" class="sm" data-rfa="more" aria-expanded="${rfMore === r.id}" aria-label="Cambiar el nombre, exportar o borrar ${esc(r.name)}">···</button></div>
+      ${rfMore === r.id ? `<div class="rfmore"><input maxlength="40" value="${esc(r.name)}" aria-label="Nombre del riff" autocomplete="off"><button type="button" class="sm" data-rfa="rename">Guardar nombre</button><button type="button" class="sm" data-rfa="mid">Bajar MIDI</button><button type="button" class="sm" data-rfa="xml">Bajar MusicXML</button><button type="button" class="sm ghost" data-rfa="del">Borrar</button></div>` : ''}
       <div class="tabs2">${riffTabHTML(d, cells)}</div>
       ${h2 ? `<p class="rfv2">Segunda voz: ${esc(RF.harmLabel(r.harm))}${h2.miss ? ' · ' + esc(h2.miss) + ' nota(s) fuera del brazo' : ''}</p><div class="tabs2">${riffTabHTML(d, h2.cells, true)}</div>` : ''}</div>`; }).join('')
     : '<p>Todavía no hay riffs. Un riff se escribe una vez y se nombra en los compases donde va.</p>');
@@ -143,6 +144,25 @@ function newRiff() {
   S.riffs.push(r); S.store.createRiff(S.bandId, S.songId, r.id, data).catch(failed); touchSong();
   paintRiffs(); paintChips(); editRiff(r);
 }
+// Baja el riff como archivo MIDI o MusicXML (partitura), con su segunda voz si la tiene.
+function saveFile(name, data, type) {
+  const url = URL.createObjectURL(new Blob([data], { type })), a = document.createElement('a');
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+function exportRiff(r, fmt) {
+  const kind = riffKind(), s = song(); if (!kind || !s) return;
+  const sm = stringMidis(kind, r.tuning), cells = RF.notesToCells(r.notes);
+  const voice = (c, name) => ({ name, strings: sm.length, notes: RF.cellsToNotes(c).filter((q) => q.s < sm.length).map((q) => ({ p: q.p, m: sm[q.s] + q.f, s: q.s, f: q.f })) });
+  const voices = [voice(cells, S.tab)];
+  if (!voices[0].notes.length) return toast('Este riff aún no tiene ritmo: grábalo o acomódalo en el editor');
+  if (r.harm) { const v2 = voice(RF.harmCells(cells, sm, r.harm).cells, S.tab + ' 2'); if (v2.notes.length) voices.push(v2); }
+  const o = { title: (s.title || 'Canción') + ' - ' + r.name, bars: r.bars, tempo: s.tempo, key: s.key, kind, voices };
+  try {
+    if (fmt === 'mid') saveFile(fileName(s.title, r.name, 'mid'), riffMidi(o), 'audio/midi');
+    else saveFile(fileName(s.title, r.name, 'musicxml'), riffMusicXML(o), 'application/vnd.recordare.musicxml+xml');
+    toast(fmt === 'mid' ? 'MIDI descargado' : 'MusicXML descargado');
+  } catch (e) { console.warn(e); toast('No se pudo crear el archivo'); }
+}
 function riffClick(e) {
   const b = e.target.closest('button'); if (!b || !b.closest('#riffs')) return;
   if (b.id === 'rfnew') return newRiff();
@@ -150,6 +170,7 @@ function riffClick(e) {
   if (a === 'play' || a === 'both') return hearRiff(r, a === 'both');
   if (a === 'edit') return editRiff(r);
   if (a === 'more') { rfMore = rfMore === r.id ? null : r.id; paintRiffs(); return; }
+  if (a === 'mid' || a === 'xml') return exportRiff(r, a);
   if (a === 'rename') {
     const v = it.querySelector('.rfmore input').value.trim().slice(0, 40);
     if (v && v !== r.name) { if (riffsOf(S.tab).some((x) => x.id !== r.id && x.name.toUpperCase() === v.toUpperCase())) return toast('Ya hay un riff con ese nombre'); writeRiff(r.id, 'name', v, 0); }

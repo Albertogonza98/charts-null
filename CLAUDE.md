@@ -14,13 +14,14 @@ There is no build and no linter. The files in the repo are what gets served. Tes
   - `npm run test:paths`: pure Node, covers the dotted-path helpers and `cleanSec` in `js/store.js`.
   - `npm run test:harmony`: pure Node, covers `roman()`, `chordTones()` and everything in `js/harmony.js`. Each case pins concrete chords; add a case there before changing a harmony rule.
   - `npm run test:riff`: pure Node, covers everything in `js/riff.js` (cleaning a stored riff, the analysis of a recorded take, moving and pasting columns, the second voice). Add a case there before changing how a take is turned into notes.
+  - `npm run test:export`: pure Node, covers `js/riffexport.js` (the MIDI bytes through a small reader, and the MusicXML: well-formed, every bar adds up, ties, accidentals, string and fret).
   - `npm run test:rules`: runs `rules.test.mjs` against `../firestore.rules` in the Firestore emulator (needs Java 25 or newer, the minimum for the pinned `firebase-tools` 16.0.1, which is fetched through `npx`). Each case states ALLOW or DENY; add a case there before changing a rule.
 
 - Run locally: `python3 -m http.server 8765 --bind 127.0.0.1`, then open `http://127.0.0.1:8765/?prueba`.
   - `?prueba` forces the local store (localStorage, no account). Without it the app talks to the production Firebase project in `js/firebase-config.js`, and Google sign-in only works from domains authorized in the Firebase console.
   - The service worker is only registered on `https:`, so local http runs never hit the cache logic in `sw.js`.
 - Syntax check: `for f in js/*.js; do node --input-type=module --check < "$f"; done; node --check sw.js`
-- Exercise pure logic in Node (no DOM needed): `js/theory.js`, `js/instruments.js`, `js/harmony.js`, `js/riff.js`, and `toText`/`parseText` in `js/export.js` import cleanly, e.g.
+- Exercise pure logic in Node (no DOM needed): `js/theory.js`, `js/instruments.js`, `js/harmony.js`, `js/riff.js`, `js/riffexport.js`, and `toText`/`parseText` in `js/export.js` import cleanly, e.g.
   `node --input-type=module -e "const T=await import('$PWD/js/theory.js'); console.log(T.roman(T.chord('Am7'),'C'))"`
   `js/app.js`, `js/store.js`, `js/sound.js` and `makePdf` need a browser.
 
@@ -43,6 +44,7 @@ There is no build and no linter. The files in the repo are what gets served. Tes
 - `js/harmony.js`: harmony analysis shown in the side panel. Pure functions: note spelling by degree, scales for a chord, the song in order (`songHarmony`, `activeOf`), the key that best explains the chords (`guessSongKey`), what can follow (`nextChords`), moving basses (`bassMoves`), and the plain-language wording (`degWords`, `plainFn`, `plainWhy`). It imports `theory.js` and `instruments.js`; neither may import it back.
 - `js/riff.js`: riff logic, pure. `cleanRiff` (run on every riff read in both stores), the two encodings of a riff (`steps` as written, `notes` placed in time; in memory `cells['<pos>,<string>'] = fret`), `analyzeTake` (tap times to positions), column moves and paste, the second voice (`harmCells`), and `guessKey` (key and scale from the riff's notes; the editor applies it to the second voice until the user picks a key by hand). It imports `theory.js` only; `store.js` imports it.
 - `js/riffed.js`: the riff editor and riff playback. It owns its own overlay (`#riffed`, appended to `body`), its own undo stack and its own document listeners, all removed on close. It never calls the store: `app.js` passes `save(field, value)`, which is `writeRiff`.
+- `js/riffexport.js`: a riff as a Standard MIDI file (`riffMidi`) and as MusicXML 4.0 (`riffMusicXML`). Pure; `app.js` resolves the riff to pitches first (`exportRiff`) and downloads the result. A riff stores only where each note starts, so on export a note lasts until the next one and the last one until the end; the grid is 16 cells per bar, so the export is always in 4/4.
 - `js/sound.js`: WebAudio synthesis (Karplus-Strong pluck, additive piano), no audio files.
 
 ### Data model (Firestore paths; localStore mirrors them as keys)
