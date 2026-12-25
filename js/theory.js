@@ -29,11 +29,13 @@ const ROMm=['I','bII','II','III','#III','IV','#IV','V','VI','#VI','VII','#VII'];
 const NUM=['1','b2','2','b3','3','4','#4','5','b6','6','b7','7'];
 const SUP='⁰¹²³⁴⁵⁶⁷⁸⁹',sup=x=>x.replace(/\d/g,d=>SUP[d]);
 const ext=q=>(q.match(/maj7|maj9|7|9|11|13|6|sus4|sus2|add9/)||[''])[0];
+// Lo que queda del cifrado al quitar la marca del tipo (m, dim, aug): se muestra completo en el grado romano, con sus alteraciones.
+const suf=q=>{const ty=qtype(q);return ty==='hdim'?'':q.replace(ty==='min'?/^(min|m(?!aj)|-)/:ty==='dim'?/^(dim|°)/:ty==='aug'?/^(aug|\+)/:/^$/,'')};
 function roman(c,k){
   const p=parseKey(k),iv=(pcOf(c.r)-p.t+12)%12,ty=qtype(c.q);let r=(p.min?ROMm:ROM)[iv];
   if(ty==='min'||ty==='dim'||ty==='hdim')r=r.toLowerCase();
   r+=ty==='dim'?'°':ty==='hdim'?'ø':ty==='aug'?'+':'';
-  const x=ext(c.q);if(x&&ty!=='hdim')r+=x;
+  r+=suf(c.q);
   if(c.b)r+='/'+NUM[(pcOf(c.b)-p.t+12)%12];
   return r;
 }

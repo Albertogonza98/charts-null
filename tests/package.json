@@ -3,8 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "npm run test:paths && npm run test:rules",
+    "test": "npm run test:paths && npm run test:harmony && npm run test:rules",
     "test:paths": "node paths.test.mjs",
+    "test:harmony": "node harmony.test.mjs",
     "test:rules": "npx -y firebase-tools@16.0.1 emulators:exec --only firestore --project demo-charts-null \"node rules.test.mjs\""
   },
   "devDependencies": {
