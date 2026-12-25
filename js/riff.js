@@ -6,12 +6,14 @@ import { parseKey } from './theory.js';
 export const SCALES = { mayor: ['mayor', [0, 2, 4, 5, 7, 9, 11]], menor: ['menor natural', [0, 2, 3, 5, 7, 8, 10]], mix: ['mixolidia (acordes 7)', [0, 2, 4, 5, 7, 9, 10]], dor: ['dórica (acordes m7)', [0, 2, 3, 5, 7, 9, 10]], arm: ['menor armónica', [0, 2, 3, 5, 7, 8, 11]] };
 export const HIV = { no: ['sin segunda voz', 0], '3u': ['tercera arriba', 2], '3d': ['tercera abajo', -2], '4u': ['cuarta arriba', 3], '5u': ['quinta arriba', 4], '6u': ['sexta arriba', 5], '6d': ['sexta abajo', -5], '8u': ['octava arriba', 7], '8d': ['octava abajo', -7] };
 export const ROOTS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
-export const BARS = [1, 2, 4, 8], MAXFRET = 24, MAXCOLS = 256, MAXSTEPS = 128;
+export const BARS = [1, 2, 4, 8], MAXFRET = 24, MAXCOLS = 256, MAXSTEPS = 128, MAXALTS = 3;
 
 // ---------- forma y limpieza ----------
 // steps: las pisadas en orden, una por columna: {cuerda: traste}; {} es un hueco. La cuerda 0 es la más grave.
 // notes: el resultado con tiempo: [{p, s, f}] con p en semicorcheas desde el inicio (16 por compás), s la cuerda y f el traste.
 // En memoria el editor usa cells['<p>,<s>'] = f.
+// alts: otras posiciones del mismo riff (la primera es el riff mismo). Comparten su ritmo y solo guardan dónde se pisa:
+// {df, ds} es la misma figura movida df trastes y ds cuerdas; {steps} son pisadas escritas a mano, una por cada tiempo del riff.
 const NOTE = /^[A-G][#b]?$/, isInt = Number.isInteger;
 const fretOk = (f) => isInt(f) && f >= 0 && f <= MAXFRET;
 export const notesToCells = (notes) => { const c = {}; for (const q of notes || []) c[q.p + ',' + q.s] = q.f; return c; };
@@ -26,8 +28,7 @@ export function cleanRiff(x) {
   const tuning = x.tuning.slice(), n = tuning.length, bars = BARS.includes(x.bars) ? x.bars : 2, div = x.div === 16 ? 16 : 8;
   const steps = []; let full = 0;
   for (const st of Array.isArray(x.steps) ? x.steps.slice(0, MAXCOLS) : []) {
-    const o = {};
-    if (st && typeof st === 'object') for (let s = 0; s < n; s++) if (Object.hasOwn(st, s) && fretOk(st[s])) o[s] = st[s];
+    const o = stepOf(st, n);
     if (Object.keys(o).length && ++full > MAXSTEPS) break;
     steps.push(o);
   }
@@ -38,13 +39,96 @@ export function cleanRiff(x) {
     updatedBy: typeof x.updatedBy === 'string' ? x.updatedBy : '', updatedAt: Number.isFinite(x.updatedAt) ? x.updatedAt : 0 };
   const h = x.harm;
   if (h && typeof h === 'object' && typeof h.iv === 'string' && h.iv !== 'no' && Object.hasOwn(HIV, h.iv) && ROOTS.includes(h.root) && typeof h.scale === 'string' && Object.hasOwn(SCALES, h.scale)) out.harm = { iv: h.iv, root: h.root, scale: h.scale };
+  const alts = [];
+  for (const a of Array.isArray(x.alts) ? x.alts.slice(0, 64) : []) {
+    if (!a || typeof a !== 'object' || alts.length >= MAXALTS) continue;
+    if (Object.hasOwn(a, 'steps')) alts.push({ steps: (Array.isArray(a.steps) ? a.steps.slice(0, MAXCOLS) : []).map((st) => stepOf(st, n)) });
+    else alts.push({ df: isInt(a.df) && Math.abs(a.df) <= MAXFRET ? a.df : 0, ds: isInt(a.ds) && Math.abs(a.ds) < n ? a.ds : 0 });
+  }
+  if (alts.length) out.alts = alts;
   return out;
 }
+// Una pisada con solo las cuerdas que existen y trastes válidos.
+function stepOf(st, n) { const o = {}; if (st && typeof st === 'object') for (let s = 0; s < n; s++) if (Object.hasOwn(st, s) && fretOk(st[s])) o[s] = st[s]; return o; }
 // Nombre para un riff nuevo: RIFF A, RIFF B... el primero que no esté en uso.
 export function riffName(used) {
   const u = new Set((used || []).map((x) => String(x).trim().toUpperCase()));
   for (let i = 0; i < 26; i++) { const nm = 'RIFF ' + String.fromCharCode(65 + i); if (!u.has(nm)) return nm; }
   for (let i = 27; ; i++) if (!u.has('RIFF ' + i)) return 'RIFF ' + i;
+}
+
+// Nombre para la copia de un riff: el mismo con el siguiente número que no esté en uso, sin pasar de 40 letras.
+export function copyName(name, used) {
+  const u = new Set((used || []).map((x) => String(x).trim().toUpperCase())), m = /^(.*?)\s+(\d+)$/.exec(String(name).trim()), base = m ? m[1] : String(name).trim();
+  for (let i = m ? +m[2] + 1 : 2; ; i++) { const nm = base.slice(0, 40 - (' ' + i).length).trimEnd() + ' ' + i; if (!u.has(nm.toUpperCase())) return nm; }
+}
+
+// ---------- el ritmo que ya tiene el resultado ----------
+// Los tiempos donde suena algo, en orden.
+export const onsets = (cells) => [...new Set(Object.keys(cells || {}).map((k) => +k.split(',')[0]))].sort((a, b) => a - b);
+const fullSteps = (steps, strings) => (Array.isArray(steps) ? steps : []).map((st) => stepOf(st, strings)).filter((st) => Object.keys(st).length);
+const colAt = (cells, p, strings) => { const o = {}; for (let s = 0; s < strings; s++) if (cells[p + ',' + s] != null) o[s] = cells[p + ',' + s]; return o; };
+const sameStep = (a, b) => { const ka = Object.keys(a); return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]); };
+// Si el resultado es las pisadas puestas en orden, una por tiempo, regresa esos tiempos; si no (se corrigió a mano), null.
+// Sirve para que, al cambiar una pisada de un riff ya guardado, el resultado la siga sin volver a grabar.
+export function stepsRhythm(steps, cells, strings) {
+  const F = fullSteps(steps, strings), T = onsets(cells);
+  if (!T.length || T.length > F.length) return null;
+  return T.every((p, j) => sameStep(F[j], colAt(cells, p, strings))) ? T : null;
+}
+// Las pisadas puestas en esos tiempos, en orden. Las que sobran no tienen tiempo y no salen.
+export function placeSteps(steps, times, strings) {
+  const cells = {};
+  fullSteps(steps, strings).slice(0, (times || []).length).forEach((st, j) => { for (const k in st) cells[times[j] + ',' + k] = st[k]; });
+  return cells;
+}
+
+// ---------- otras posiciones del mismo riff ----------
+// Las notas de una posición: {cells, miss}. miss cuenta las que se salen del brazo al mover la figura.
+export function altCells(cells, alt, strings) {
+  const out = {}; let miss = 0;
+  if (alt && Array.isArray(alt.steps)) {
+    // a mano: la pisada i va en el tiempo i del riff; donde el riff tiene un tiempo de más, suenan sus propias notas
+    onsets(cells).forEach((p, i) => { const st = i < alt.steps.length ? stepOf(alt.steps[i], strings) : colAt(cells, p, strings); for (const k in st) out[p + ',' + k] = st[k]; });
+    return { cells: out, miss };
+  }
+  const df = alt && isInt(alt.df) ? alt.df : 0, ds = alt && isInt(alt.ds) ? alt.ds : 0;
+  for (const q of cellsToNotes(cells || {})) {
+    if (q.s >= strings) continue;
+    const s = q.s + ds, f = q.f + df;
+    if (s < 0 || s >= strings || !fretOk(f)) miss++; else out[q.p + ',' + s] = f;
+  }
+  return { cells: out, miss };
+}
+// Escribir (o borrar, con f null) una nota en el tiempo i de una posición: queda escrita a mano, con todo lo demás donde estaba.
+export function altSet(cells, alt, i, s, f, strings) {
+  const T = onsets(cells);
+  if (!isInt(i) || i < 0 || i >= T.length || !isInt(s) || s < 0 || s >= strings || (f != null && !fretOk(f))) return null;
+  const now = altCells(cells, alt, strings).cells, steps = T.map((p) => colAt(now, p, strings));
+  if (f == null) delete steps[i][s]; else steps[i][s] = f;
+  return { steps };
+}
+// Mover una posición entera df trastes y ds cuerdas. null si alguna nota se saldría del brazo.
+export function altMove(cells, alt, df, ds, strings) {
+  if (alt && Array.isArray(alt.steps)) {
+    const steps = [];
+    for (const st of alt.steps) {
+      const o = {};
+      for (const k in stepOf(st, strings)) { const s = +k + ds, f = st[k] + df; if (s < 0 || s >= strings || !fretOk(f)) return null; o[s] = f; }
+      steps.push(o);
+    }
+    return { steps };
+  }
+  const to = { df: (alt && isInt(alt.df) ? alt.df : 0) + df, ds: (alt && isInt(alt.ds) ? alt.ds : 0) + ds };
+  if (Math.abs(to.df) > MAXFRET || Math.abs(to.ds) >= strings) return null;
+  return altCells(cells, to, strings).miss > altCells(cells, alt, strings).miss ? null : to;
+}
+export function altLabel(alt) {
+  if (alt && Array.isArray(alt.steps)) return 'escrita a mano';
+  const df = alt && isInt(alt.df) ? alt.df : 0, ds = alt && isInt(alt.ds) ? alt.ds : 0, out = [];
+  if (df) out.push(Math.abs(df) + (Math.abs(df) === 1 ? ' traste ' : ' trastes ') + (df > 0 ? 'arriba' : 'abajo'));
+  if (ds) out.push(Math.abs(ds) + (Math.abs(ds) === 1 ? ' cuerda ' : ' cuerdas ') + (ds > 0 ? 'hacia las agudas' : 'hacia las graves'));
+  return out.join(', ') || 'igual a la posición 1';
 }
 
 // ---------- análisis de la toma grabada ----------

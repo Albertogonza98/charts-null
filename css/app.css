@@ -255,6 +255,8 @@ body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador
 .rfitem .rfmore{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
 .rfitem .rfmore input{border:1px solid var(--soft);background:var(--paper);color:var(--ink);border-radius:4px;padding:6px 8px;min-height:40px;flex:1 1 160px;min-width:0}
 .rfitem .rfv2{color:var(--mut);font-size:13.5px;margin:10px 0 4px}
+.rfitem .rfalt{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.rfitem .rfalt b{color:var(--ink)}
 .rf .tabs2{display:flex;flex-wrap:wrap;gap:14px 0}
 .rf .tb{flex:1 1 380px;min-width:0;overflow-x:auto}
 .rf .tg{display:grid;align-items:stretch;border-right:2px solid var(--line)}
@@ -297,6 +299,9 @@ body.rfopen{overflow:hidden}
 .rfed .ctl input[type=checkbox]{min-height:0;width:20px;height:20px}
 .rfed #re-steps{overflow-x:auto;padding-bottom:4px}
 .rfed .pad{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 0}
+.rfed .alt{border-top:1px dashed var(--soft);margin-top:14px;padding-top:6px}
+.rfed .alt .ctl{margin:6px 0 8px}
+.rfed .alt .ctl small{color:var(--mut);font-size:14px}
 .rfed .pad button{min-height:42px;min-width:44px;padding:0 8px;border-color:var(--soft)}
 .rfed .tapz{all:unset;box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;min-height:120px;margin-top:6px;
   border:2px dashed var(--soft);border-radius:10px;font:700 22px "Archivo Narrow",sans-serif;color:var(--mut);text-align:center;

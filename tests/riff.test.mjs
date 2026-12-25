@@ -236,4 +236,112 @@ t('pendientes: los extras de una toma no pasan del máximo de columnas', () => {
   assert.equal(R.stepCount(R.cleanRiff({ id: 'r', inst: 'Guitarra', name: 'X', order: 1, tuning: STD, bars: a.bars, div: a.div, steps: a.steps, notes: R.cellsToNotes(a.cells) }).steps), 8);
 });
 
+// ---------- el ritmo que ya tiene el resultado ----------
+t('ritmo: las pisadas colocadas una a una dan sus tiempos, y con otras pisadas se colocan en los mismos', () => {
+  const steps = [{ 0: 5 }, {}, { 0: 8 }, { 1: 5, 2: 7 }], cells = { '0,0': 5, '3,0': 8, '6,1': 5, '6,2': 7 };
+  assert.deepEqual(R.stepsRhythm(steps, cells, 6), [0, 3, 6]);
+  assert.deepEqual(R.placeSteps([{ 0: 7 }, {}, { 0: 10 }, { 1: 7, 2: 9 }], [0, 3, 6], 6), { '0,0': 7, '3,0': 10, '6,1': 7, '6,2': 9 });
+  assert.deepEqual(R.placeSteps(steps, R.stepsRhythm(steps, cells, 6), 6), cells);
+});
+t('ritmo: si hay más pisadas que tiempos, cuentan las primeras', () => {
+  assert.deepEqual(R.stepsRhythm([{ 0: 5 }, { 0: 8 }, { 0: 3 }], { '2,0': 5, '9,0': 8 }, 6), [2, 9]);
+  assert.deepEqual(R.placeSteps([{ 0: 1 }, { 0: 2 }, { 0: 3 }], [2, 9], 6), { '2,0': 1, '9,0': 2 });
+});
+t('ritmo: si el resultado ya no sale de las pisadas, no hay ritmo que seguir', () => {
+  const steps = [{ 0: 5 }, { 0: 8 }];
+  assert.equal(R.stepsRhythm(steps, {}, 6), null);                                   // aún no hay resultado
+  assert.equal(R.stepsRhythm(steps, { '0,0': 5, '4,0': 9 }, 6), null);               // un traste corregido a mano
+  assert.equal(R.stepsRhythm(steps, { '0,0': 5, '4,0': 8, '4,1': 2 }, 6), null);     // una nota de más
+  assert.equal(R.stepsRhythm(steps, { '0,0': 5, '4,0': 8, '8,0': 8 }, 6), null);     // más tiempos que pisadas
+  assert.equal(R.stepsRhythm([], { '0,0': 5 }, 6), null);
+  assert.equal(R.stepsRhythm(null, null, 6), null);
+});
+t('ritmo: una cuerda que la afinación no tiene no cuenta', () => {
+  assert.deepEqual(R.placeSteps([{ 0: 5, 5: 3 }], [4], 4), { '4,0': 5 });
+  assert.deepEqual(R.stepsRhythm([{ 0: 5, 5: 3 }], { '4,0': 5 }, 4), [4]);
+});
+t('duplicar: el nombre de la copia no choca con otro y no pasa de 40 letras', () => {
+  assert.equal(R.copyName('RIFF A', ['RIFF A', 'RIFF B']), 'RIFF A 2');
+  assert.equal(R.copyName('RIFF A', ['RIFF A', 'riff a 2']), 'RIFF A 3');
+  assert.equal(R.copyName('RIFF A 2', ['RIFF A', 'RIFF A 2']), 'RIFF A 3');
+  const long = 'x'.repeat(40), c = R.copyName(long, [long]);
+  assert.ok(c.length <= 40 && c !== long && c.endsWith(' 2'));
+});
+
+// ---------- otras posiciones del mismo riff ----------
+// La base: tres tiempos (0, 3, 6); en el 6 suenan dos cuerdas.
+const BASE = { '0,0': 5, '3,0': 8, '6,1': 5, '6,2': 7 };
+t('posiciones: los tiempos del riff, en orden y sin repetir', () => {
+  assert.deepEqual(R.onsets(BASE), [0, 3, 6]);
+  assert.deepEqual(R.onsets({}), []);
+  assert.deepEqual(R.onsets({ '12,1': 3, '2,0': 1, '2,3': 4 }), [2, 12]);
+});
+t('posiciones: la misma figura movida de traste y de cuerda', () => {
+  assert.deepEqual(R.altCells(BASE, { df: 0, ds: 0 }, 6), { cells: BASE, miss: 0 });
+  assert.deepEqual(R.altCells(BASE, { df: 5, ds: 0 }, 6), { cells: { '0,0': 10, '3,0': 13, '6,1': 10, '6,2': 12 }, miss: 0 });
+  assert.deepEqual(R.altCells(BASE, { df: -2, ds: 1 }, 6), { cells: { '0,1': 3, '3,1': 6, '6,2': 3, '6,3': 5 }, miss: 0 });
+});
+t('posiciones: lo que se sale del brazo no suena y se cuenta', () => {
+  assert.deepEqual(R.altCells(BASE, { df: -6, ds: 0 }, 6), { cells: { '3,0': 2, '6,2': 1 }, miss: 2 });
+  assert.deepEqual(R.altCells(BASE, { df: 17, ds: 0 }, 6), { cells: { '0,0': 22, '6,1': 22, '6,2': 24 }, miss: 1 });
+  assert.deepEqual(R.altCells(BASE, { df: 0, ds: -1 }, 6), { cells: { '6,0': 5, '6,1': 7 }, miss: 2 });
+  assert.deepEqual(R.altCells(BASE, { df: 0, ds: 4 }, 6), { cells: { '0,4': 5, '3,4': 8, '6,5': 5 }, miss: 1 });
+});
+t('posiciones: escrita a mano, cada pisada cae en el tiempo que le toca', () => {
+  const alt = { steps: [{ 2: 7 }, { 2: 10 }, { 3: 7, 4: 8 }] };
+  assert.deepEqual(R.altCells(BASE, alt, 6), { cells: { '0,2': 7, '3,2': 10, '6,3': 7, '6,4': 8 }, miss: 0 });
+  // si el ritmo cambia de lugar, las pisadas lo siguen
+  assert.deepEqual(R.altCells({ '1,0': 5, '4,0': 8, '10,1': 5, '10,2': 7 }, alt, 6).cells, { '1,2': 7, '4,2': 10, '10,3': 7, '10,4': 8 });
+  // un hueco es silencio en ese tiempo; una cuerda que la afinación no tiene no cuenta
+  assert.deepEqual(R.altCells(BASE, { steps: [{ 2: 7 }, {}, { 5: 3, 1: 2 }] }, 4).cells, { '0,2': 7, '6,1': 2 });
+});
+t('posiciones: si al ritmo se le agrega un tiempo, la posición a mano toma ahí las notas de la primera', () => {
+  const more = { ...BASE, '10,3': 4 };
+  assert.deepEqual(R.altCells(more, { steps: [{ 2: 7 }, { 2: 10 }, { 3: 7 }] }, 6).cells, { '0,2': 7, '3,2': 10, '6,3': 7, '10,3': 4 });
+  // y si se le quita, las pisadas que sobran no suenan
+  assert.deepEqual(R.altCells({ '0,0': 5 }, { steps: [{ 2: 7 }, { 2: 10 }] }, 6).cells, { '0,2': 7 });
+});
+t('posiciones: escribir un traste a mano la vuelve escrita a mano sin mover lo demás', () => {
+  const a = R.altSet(BASE, { df: 5, ds: 0 }, 1, 0, 12, 6);
+  assert.deepEqual(a, { steps: [{ 0: 10 }, { 0: 12 }, { 1: 10, 2: 12 }] });
+  assert.deepEqual(R.altSet(BASE, a, 2, 3, 9, 6), { steps: [{ 0: 10 }, { 0: 12 }, { 1: 10, 2: 12, 3: 9 }] });
+  assert.deepEqual(R.altSet(BASE, a, 2, 1, null, 6), { steps: [{ 0: 10 }, { 0: 12 }, { 2: 12 }] });   // borrar una nota
+  assert.deepEqual(a, { steps: [{ 0: 10 }, { 0: 12 }, { 1: 10, 2: 12 }] });                              // no cambia lo que recibe
+  assert.equal(R.altSet(BASE, a, 3, 0, 5, 6), null);                                                     // ahí no hay tiempo
+  assert.equal(R.altSet(BASE, a, 0, 6, 5, 6), null);
+  assert.equal(R.altSet(BASE, a, 0, 0, 25, 6), null);
+});
+t('posiciones: mover una posición entera, y no se mueve si alguna nota se saldría', () => {
+  assert.deepEqual(R.altMove(BASE, { df: 5, ds: 0 }, 1, 0, 6), { df: 6, ds: 0 });
+  assert.deepEqual(R.altMove(BASE, { df: 0, ds: 0 }, 0, 1, 6), { df: 0, ds: 1 });
+  assert.equal(R.altMove(BASE, { df: -5, ds: 0 }, -1, 0, 6), null);          // el traste 5 ya está en 0
+  assert.equal(R.altMove(BASE, { df: 0, ds: 0 }, 0, -1, 6), null);           // ya está en la cuerda más grave
+  assert.equal(R.altMove(BASE, { df: 0, ds: 3 }, 0, 1, 6), null);
+  const hand = { steps: [{ 2: 7 }, { 2: 0 }] };
+  assert.deepEqual(R.altMove(BASE, hand, 2, 1, 6), { steps: [{ 3: 9 }, { 3: 2 }] });
+  assert.equal(R.altMove(BASE, hand, -1, 0, 6), null);
+  assert.deepEqual(hand, { steps: [{ 2: 7 }, { 2: 0 }] });
+});
+t('posiciones: cómo se describe cada una', () => {
+  assert.equal(R.altLabel({ df: 0, ds: 0 }), 'igual a la posición 1');
+  assert.equal(R.altLabel({ df: 5, ds: 0 }), '5 trastes arriba');
+  assert.equal(R.altLabel({ df: -1, ds: 0 }), '1 traste abajo');
+  assert.equal(R.altLabel({ df: 0, ds: 1 }), '1 cuerda hacia las agudas');
+  assert.equal(R.altLabel({ df: -2, ds: -2 }), '2 trastes abajo, 2 cuerdas hacia las graves');
+  assert.equal(R.altLabel({ steps: [] }), 'escrita a mano');
+});
+t('posiciones: la limpieza deja solo posiciones con la forma esperada', () => {
+  assert.equal('alts' in R.cleanRiff(good()), false);
+  assert.equal('alts' in cl({ alts: [] }), false);
+  assert.equal('alts' in cl({ alts: 'x' }), false);
+  assert.deepEqual(cl({ alts: [{ df: 5, ds: 0 }, { steps: [{ 0: 3 }, {}, { 1: 2, 9: 4, 2: 99 }] }] }).alts, [{ df: 5, ds: 0 }, { steps: [{ 0: 3 }, {}, { 1: 2 }] }]);
+  // valores raros: fuera de rango o que no son números quedan en 0; lo que no es un objeto se descarta
+  assert.deepEqual(cl({ alts: [{ df: 99, ds: -9 }, null, 7, { df: '3', ds: 1.5 }, { df: -24, ds: 5, __proto__: { x: 1 }, otro: '<b>' }] }).alts, [{ df: 0, ds: 0 }, { df: 0, ds: 0 }, { df: -24, ds: 5 }]);
+  assert.deepEqual(cl({ alts: [{ steps: 'x' }, { steps: [null, 5, { 0: -1 }] }] }).alts, [{ steps: [] }, { steps: [{}, {}, {}] }]);
+  // cuando mucho tres posiciones más, y cada una sin pasar del máximo de columnas
+  assert.equal(cl({ alts: Array.from({ length: 9 }, () => ({ df: 1, ds: 0 })) }).alts.length, R.MAXALTS);
+  assert.equal(R.MAXALTS, 3);
+  assert.equal(cl({ alts: [{ steps: Array.from({ length: 999 }, () => ({ 0: 1 })) }] }).alts[0].steps.length, R.MAXCOLS);
+});
+
 console.log(n + ' pruebas de riffs pasaron');

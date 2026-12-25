@@ -90,13 +90,13 @@ export const riffEditorOpen = () => (ED ? ED.id : null);
 export function closeRiffEditor() { if (ED) ED.close(); }
 
 // Abre el editor de un riff sobre la vista de la canción. save(campo, valor) se llama después de cada cambio, una vez por campo
-// que cambió (steps, notes, bars, div, tuning, harm; harm apagada llega como {__del: 1}).
+// que cambió (steps, notes, bars, div, tuning, harm, alts; harm apagada o alts vacío llegan como {__del: 1}).
 export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   if (ED) ED.close();
   const P = loadPrefs();
   const savePrefs = () => { try { localStorage.setItem(PREF, JSON.stringify(P)); } catch (e) {} };
   const R = { tuning: riff.tuning.slice(), bars: riff.bars, div: riff.div, steps: riff.steps.map((x) => ({ ...x })), cells: RF.notesToCells(riff.notes),
-    harm: riff.harm ? { ...riff.harm } : RF.harmDefault(key), hand: riff.steps.length, tempo: clampTempo(tempo), take: null, passes: null, best: 0, pick: 0, log: null };
+    harm: riff.harm ? { ...riff.harm } : RF.harmDefault(key), alts: JSON.parse(JSON.stringify(riff.alts || [])), hand: riff.steps.length, tempo: clampTempo(tempo), take: null, passes: null, best: 0, pick: 0, log: null };
   // Un riff guardado a 8 casillas con una nota en semicorchea impar se abre a 16: si no, esa nota no se vería aquí y sí en la lista.
   R.div = showDiv(R.div, R.cells);
   const root = document.createElement('div');
@@ -173,16 +173,22 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   <p id="re-hinfo" class="help"></p>
   <div id="re-htab" class="tabs2"></div>
 
+  <h3>5. Otras posiciones <small>el mismo riff en otro lugar del brazo, con el mismo ritmo</small></h3>
+  <div class="ctl"><button type="button" id="re-anew">+ Agregar posición</button></div>
+  <p id="re-ainfo" class="help"></p>
+  <div id="re-alts"></div>
+
   <p class="help foot">Paso 1: toca una casilla y luego un número de traste; cada columna es una pisada (una nota o un acorde completo). Paso 2: dale a "Grabar ritmo", espera la cuenta de 4 y toca el recuadro grande (o cualquier tecla) una vez por pisada, como la tocarías. Mientras grabas solo se guarda el momento de cada toque; el análisis se hace al terminar ("Terminar" o Enter). "Oír mi toma tal cual" reproduce exactamente lo que tocaste, sin ajustar nada, para comparar con el resultado. Con "Seguir grabando repeticiones" tocas el riff varias vueltas seguidas; el resultado es la vuelta más parecida a las demás, y puedes elegir otra con los botones "Vuelta usada". Si tocas más veces que las pisadas escritas, las que faltan se agregan arriba repitiendo la última.<br>
+  Paso 5: una posición es el mismo riff tocado en otro lugar del brazo. No tiene ritmo propio: usa el del paso 3, así que si corriges el ritmo cambia en todas. Se mueve entera con sus botones, o se le escribe otro traste nota por nota.<br>
   Si te cuesta a la velocidad real, baja el tempo para grabar: este tempo es solo para practicar y no cambia el de la canción.<br>
   Teclado: <kbd>flechas</kbd> mover, <kbd>0</kbd>-<kbd>9</kbd> traste (dos dígitos seguidos para 10 a 24), <kbd>Supr</kbd> borrar, <kbd>espacio</kbd> oír o parar, <kbd>Esc</kbd> cancelar la grabación o quitar la selección, <kbd>Ctrl/Cmd</kbd>+<kbd>C</kbd> copiar, <kbd>Ctrl/Cmd</kbd>+<kbd>V</kbd> pegar, <kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd> deshacer.</p>
 </div>`;
   document.body.appendChild(root); document.body.classList.add('rfopen');
   const behind = document.getElementById('app'); if (behind) behind.inert = true; // la hoja de atrás no recibe foco ni teclas mientras el editor está abierto
   const $ = (i) => root.querySelector('#re-' + i);
-  const cur = { g: 's', p: 0, s: Math.min(1, R.tuning.length - 1) };
+  const cur = { g: 's', p: 0, s: Math.min(1, R.tuning.length - 1), k: 0 }; // g: 's' pisadas | 't' resultado | 'a' otra posición (la k)
   let lastKey = '', lastT = 0, rec = null, sel = null, drag = null, justDragged = 0; // sel: tramo seleccionado {g: 's' pisadas | 't' resultado, a, b}
-  let HC = {}, hmiss = 0, tt = [], takeNodes = [], takeTimer = 0, playing = false, closed = false;
+  let HC = {}, hmiss = 0, AC = [], altOn = -1, link = null, tt = [], takeNodes = [], takeTimer = 0, playing = false, closed = false; // AC: las notas de cada posición
   const sm = () => stringMidis(kind, R.tuning);
   // Tono de la segunda voz: sale de las notas del riff (el resultado, o las pisadas si aún no hay resultado) mientras nadie
   // lo elija a mano. Al abrir un riff guardado sigue siendo automático solo si lo guardado coincide con lo que dan sus notas.
@@ -202,7 +208,7 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   const inc = () => 16 / R.div;
   const order = () => R.steps.map((s, i) => (Object.keys(s).length ? i : -1)).filter((i) => i >= 0);
   const say = (t) => { $('msg').textContent = t; clearTimeout(say.t); say.t = setTimeout(() => { if (!closed) $('msg').textContent = ''; }, 5000); };
-  const val = () => (cur.g === 's' ? (R.steps[cur.p] || {})[cur.s] : R.cells[cur.p + ',' + cur.s]);
+  const val = () => (cur.g === 's' ? (R.steps[cur.p] || {})[cur.s] : cur.g === 'a' ? (AC[cur.k] ? AC[cur.k].cells : {})[cur.p + ',' + cur.s] : R.cells[cur.p + ',' + cur.s]);
   function sound(step) {
     const m = sm(), notes = Object.keys(step).map(Number).filter((s) => s < m.length).sort((x, y) => x - y).map((s) => m[s] + +step[s]);
     if (notes.length) play(kind, notes, notes.length > 1 ? 0.012 : 0);
@@ -210,18 +216,34 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
 
   // ---------- guardar y deshacer ----------
   const harmOut = () => (R.harm.iv === 'no' ? null : { iv: R.harm.iv, root: R.harm.root, scale: R.harm.scale });
-  const fields = () => ({ steps: JSON.stringify(R.steps), notes: JSON.stringify(RF.cellsToNotes(R.cells)), bars: JSON.stringify(R.bars), div: JSON.stringify(R.div), tuning: JSON.stringify(R.tuning), harm: JSON.stringify(harmOut()) });
+  const fields = () => ({ steps: JSON.stringify(R.steps), notes: JSON.stringify(RF.cellsToNotes(R.cells)), bars: JSON.stringify(R.bars), div: JSON.stringify(R.div), tuning: JSON.stringify(R.tuning), harm: JSON.stringify(harmOut()), alts: JSON.stringify(R.alts.length ? R.alts : null) });
   // La toma y la vuelta elegida van en el estado: si no, tras deshacer una grabación, corregir una pisada la volvería a aplicar.
-  const state = () => JSON.stringify({ steps: R.steps, cells: R.cells, bars: R.bars, div: R.div, tuning: R.tuning, harm: R.harm, auto: R.auto, hand: R.hand, take: R.take, pick: R.pick });
+  const state = () => JSON.stringify({ steps: R.steps, cells: R.cells, bars: R.bars, div: R.div, tuning: R.tuning, harm: R.harm, alts: R.alts, auto: R.auto, hand: R.hand, take: R.take, pick: R.pick });
   let saved = fields(), last = state();
   const undoStack = [];
+  // Mientras el resultado sea las pisadas puestas en orden, una por tiempo, se recuerda ese ritmo: así, al cambiar una pisada
+  // de un riff ya guardado (o de una copia), el resultado la sigue sin volver a grabar. Si se corrige el resultado a mano, se suelta.
+  const sig = () => JSON.stringify(RF.cellsToNotes(R.cells));
+  function relink() {
+    if (link && link.sig === sig()) return; // el resultado no ha cambiado desde que se colocó: el ritmo recordado sigue valiendo,
+    // aunque ahora haya menos pisadas que tiempos (se borró una y se va a escribir otra)
+    const times = RF.stepsRhythm(R.steps, R.cells, R.tuning.length);
+    link = times ? { times, sig: sig() } : null;
+  }
+  function follow() {
+    if (R.take || !link || link.sig !== sig()) return;
+    R.cells = RF.placeSteps(R.steps, link.times, R.tuning.length); link.sig = sig();
+    if (RF.stepCount(R.steps) > link.times.length) say('La pisada nueva todavía no tiene tiempo: graba el ritmo otra vez, o ponla a mano en el paso 3.');
+  }
+  relink();
   // Después de cada cambio: el estado anterior queda para deshacer y se guardan los campos que cambiaron.
   function done() {
     if (autoKey()) { $('hroot').value = R.harm.root; $('hscale').value = R.harm.scale; renderHarm(); }
+    relink();
     const st = state();
     if (st !== last) { undoStack.push(last); if (undoStack.length > 100) undoStack.shift(); last = st; }
     const f = fields();
-    for (const k of Object.keys(f)) if (f[k] !== saved[k]) { const v = JSON.parse(f[k]); save(k, k === 'harm' && v == null ? { __del: 1 } : v); }
+    for (const k of Object.keys(f)) if (f[k] !== saved[k]) { const v = JSON.parse(f[k]); save(k, (k === 'harm' || k === 'alts') && v == null ? { __del: 1 } : v); }
     saved = f;
   }
   function undo() {
@@ -264,6 +286,36 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
     }
     return h;
   }
+  const padHTML = () => Array.from({ length: RF.MAXFRET + 1 }, (_, f) => `<button type="button" data-f="${esc(f)}">${esc(f)}</button>`).join('') + '<button type="button" data-f="del">Borrar</button>';
+  function altsHTML() {
+    const tun = R.tuning, n = tun.length, st = inc();
+    return R.alts.map((a, k) => {
+      const c = AC[k].cells, on = cur.g === 'a' && cur.k === k;
+      let h = `<div class="alt" data-k="${esc(k)}"><div class="ctl"><b>Posición ${esc(k + 2)}</b><small>${esc(RF.altLabel(a))}${AC[k].miss ? ' · ' + esc(AC[k].miss) + ' nota(s) fuera del brazo' : ''}</small></div>
+      <div class="ctl"><button type="button" data-aa="f-">◀ Un traste abajo</button><button type="button" data-aa="f+">Un traste arriba ▶</button><button type="button" data-aa="s-">A la cuerda más grave</button><button type="button" data-aa="s+">A la cuerda más aguda</button>
+      <button type="button" class="pri" data-aa="play">${playing && altOn === k ? '■ Parar' : '▶ Oír'}</button><button type="button" data-aa="del">Quitar posición</button></div><div class="tabs2">`;
+      for (let b = 0; b < R.bars; b++) {
+        h += `<div class="tb"><div class="tg" style="grid-template-columns:24px repeat(${esc(R.div)},minmax(22px,1fr))"><span class="sn sn0"></span>`;
+        for (let i = 0; i < R.div; i++) { const x = i * st; h += `<span class="bt ro${x % 4 === 0 ? ' on' : ''}">${esc(LAB(x))}</span>`; }
+        for (let s = n - 1; s >= 0; s--) {
+          h += `<span class="sn">${esc(tun[s])}</span>`;
+          for (let i = 0; i < R.div; i++) {
+            const x = i * st, p = b * 16 + x, v = c[p + ',' + s];
+            h += `<button type="button" class="c${x % 4 === 0 && i ? ' q' : ''}${v != null ? ' has' : ''}${on && cur.p === p && cur.s === s ? ' cur' : ''}" data-g="a" data-k="${esc(k)}" data-p="${esc(p)}" data-s="${esc(s)}" aria-label="Posición ${esc(k + 2)}, cuerda ${esc(tun[s])}, compás ${esc(b + 1)}, casilla ${esc(i + 1)}">${v != null ? '<span>' + esc(+v) + '</span>' : ''}</button>`;
+          }
+        }
+        h += '</div></div>';
+      }
+      return h + '</div>' + (on ? `<div class="pad">${padHTML()}</div>` : '') + '</div>';
+    }).join('');
+  }
+  function renderAlts() {
+    AC = R.alts.map((a) => RF.altCells(R.cells, a, R.tuning.length));
+    if (cur.g === 'a' && !R.alts[cur.k]) { cur.g = 't'; cur.k = 0; }
+    $('alts').innerHTML = altsHTML();
+    $('ainfo').textContent = R.alts.length ? 'Para escribir otro traste: toca una nota de la posición y luego el número. El ritmo no se cambia aquí: es el del paso 3.'
+      : 'Si el riff se toca igual en otro lugar del brazo, agrégalo aquí como otra posición en vez de escribir otro riff.';
+  }
   function renderHarm() {
     const r = RF.harmCells(R.cells, sm(), R.harm); HC = r.cells; hmiss = r.miss;
     const on = R.harm.iv !== 'no';
@@ -284,7 +336,7 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
     $('log').textContent = R.log && Math.abs(R.log.off || 0) > 15 ? 'Tus toques venían parejos ' + Math.abs(R.log.off) + ' ms ' + (R.log.off > 0 ? 'tarde' : 'antes') + ' respecto al clic; lo compensé.' : '';
     $('passes').innerHTML = P.multi && Array.isArray(R.passes) && R.passes.length > 1
       ? '<label>Vuelta usada</label>' + R.passes.map((a, i) => `<button type="button" data-i="${esc(i)}"${i === R.pick ? ' class="pri"' : ''}>${esc(i + 1)}${i === R.best ? ' (la más pareja)' : ''} · ${esc(a.length)} notas</button>`).join('') : '';
-    renderHarm();
+    renderHarm(); renderAlts();
     $('empty').textContent = Object.keys(R.cells).length ? '' : 'Todavía no hay ritmo grabado. Graba en el paso 2, o escribe aquí directo en las casillas.';
   }
   function controls() {
@@ -293,7 +345,7 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
     const has = RF.stepCount(R.steps) > 0 || Object.keys(R.cells).length > 0, list = (TUNINGS[kind] || []).map((t, i) => [i, t]).filter(([, t]) => !has || t[1].length === R.tuning.length);
     const mine = list.find(([, t]) => t[1].join(' ') === R.tuning.join(' '));
     $('tun').innerHTML = (mine ? '' : `<option value="own" selected>${esc(R.tuning.join(' '))} (la de este riff)</option>`) + list.map(([i, t]) => `<option value="${esc(i)}"${mine && mine[0] === i ? ' selected' : ''}>${esc(t[0])} (${esc(t[1].join(' '))})</option>`).join('');
-    $('pad').innerHTML = Array.from({ length: RF.MAXFRET + 1 }, (_, f) => `<button type="button" data-f="${esc(f)}">${esc(f)}</button>`).join('') + '<button type="button" data-f="del">Borrar</button>';
+    $('pad').innerHTML = padHTML();
     if (!rec) $('tapz').textContent = TAPTXT;
     $('hiv').innerHTML = Object.entries(RF.HIV).map(([k, v]) => `<option value="${esc(k)}"${k === R.harm.iv ? ' selected' : ''}>${esc(v[0])}</option>`).join('');
     $('hroot').innerHTML = RF.ROOTS.map((r) => `<option${r === R.harm.root ? ' selected' : ''}>${esc(r)}</option>`).join('');
@@ -303,6 +355,14 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
 
   // ---------- escribir un traste ----------
   function setFret(v) {
+    if (cur.g === 'a') {
+      const i = RF.onsets(R.cells).indexOf(cur.p);
+      if (i < 0) return say('Ahí no hay nota en el ritmo. El ritmo es el de la posición 1 y se cambia en el paso 3.');
+      const a = RF.altSet(R.cells, R.alts[cur.k], i, cur.s, v, R.tuning.length); if (!a) return;
+      R.alts[cur.k] = a;
+      if (v != null) play(kind, [sm()[cur.s] + v]);
+      done(); render(); return;
+    }
     if (cur.g === 's') {
       const fresh = v != null && !(R.steps[cur.p] && Object.keys(R.steps[cur.p]).length);
       if (fresh && cur.p >= RF.MAXCOLS) return say(COLMSG);
@@ -317,10 +377,11 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
     }
     if (v != null) play(kind, [sm()[cur.s] + v]);
     if (cur.g === 's' && R.take && analyze(R.pick, true)) return; // el resultado sigue a las pisadas corregidas
+    if (cur.g === 's') follow();
     done(); controls(); render();
   }
   function digit(d) {
-    const k = cur.g + cur.p + ',' + cur.s, prev = val(), t = Date.now();
+    const k = cur.g + (cur.g === 'a' ? cur.k + ':' : '') + cur.p + ',' + cur.s, prev = val(), t = Date.now();
     const v = prev != null && prev > 0 && prev < 10 && lastKey === k && t - lastT < 900 && prev * 10 + d <= RF.MAXFRET ? prev * 10 + d : d;
     lastKey = k; lastT = t; setFret(v);
   }
@@ -328,15 +389,43 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   // ---------- oír el resultado ----------
   function mark(p) { const q = p - (p % inc()); root.querySelectorAll('#re-tab .bt').forEach((el) => el.classList.toggle('ph', p >= 0 && +el.dataset.p === q)); }
   function stop() { if (playing) stopRiff(); stopTake(); }
-  function start() {
+  // k: la posición que suena (-1 es el riff con su segunda voz). Solo se llama con todo parado.
+  function plab() {
+    const main = playing && altOn < 0;
+    $('play').textContent = main ? '■ Parar' : '▶ Oír el resultado'; $('hplay').textContent = main ? '■ Parar' : '▶ Oír';
+    root.querySelectorAll('#re-alts .alt').forEach((el) => { el.querySelector('[data-aa="play"]').textContent = playing && altOn === +el.dataset.k ? '■ Parar' : '▶ Oír'; });
+  }
+  function start(k = -1) {
     if (rec) return;
-    stopTake(); playing = true; $('play').textContent = '■ Parar'; $('hplay').textContent = '■ Parar';
+    stopTake(); playing = true; altOn = k; plab();
     playRiff({ kind, tuning: R.tuning, tempo: R.tempo, bars: R.bars,
-      src: () => { const hon = R.harm.iv !== 'no', mix = hon ? P.mix : 'orig'; return { cells: mix !== 'harm' ? R.cells : null, cells2: mix !== 'orig' ? HC : null, loop: P.loop, click: P.click }; },
+      src: () => {
+        if (k >= 0) return { cells: AC[k] ? AC[k].cells : null, cells2: null, loop: P.loop, click: P.click };
+        const hon = R.harm.iv !== 'no', mix = hon ? P.mix : 'orig'; return { cells: mix !== 'harm' ? R.cells : null, cells2: mix !== 'orig' ? HC : null, loop: P.loop, click: P.click };
+      },
       onStep: mark,
-      onEnd: () => { playing = false; if (closed) return; mark(-1); $('play').textContent = '▶ Oír el resultado'; $('hplay').textContent = '▶ Oír'; } });
+      onEnd: () => { playing = false; altOn = -1; if (closed) return; mark(-1); plab(); } });
   }
   const toggle = () => (playing ? stop() : start());
+  // Los botones de oír: paran lo suyo si ya suena; si suena otra cosa, la cambian.
+  function hear(k) { const was = playing && altOn === k; stop(); if (!was) start(k); }
+  function altOp(k, op) {
+    if (rec || !R.alts[k]) return;
+    if (op === 'play') return hear(k);
+    if (op === 'del') { if (playing && altOn >= 0) stop(); R.alts.splice(k, 1); if (cur.g === 'a') { cur.g = 't'; cur.k = 0; } done(); render(); return; }
+    const d = { 'f-': [-1, 0], 'f+': [1, 0], 's-': [0, -1], 's+': [0, 1] }[op]; if (!d) return;
+    const a = RF.altMove(R.cells, R.alts[k], d[0], d[1], R.tuning.length);
+    if (!a) return say('No se puede mover más hacia allá: alguna nota se saldría del brazo.');
+    R.alts[k] = a; lastKey = ''; done(); render();
+    if (!playing) { const c = RF.altCells(R.cells, a, R.tuning.length).cells, T = RF.onsets(c); if (T.length) sound(Object.fromEntries(R.tuning.map((_, s) => [s, c[T[0] + ',' + s]]).filter((x) => x[1] != null))); }
+  }
+  function altNew() {
+    if (rec) return;
+    if (!RF.onsets(R.cells).length) return say('Primero ponle ritmo al riff: grábalo en el paso 2 o escríbelo en el paso 3.');
+    if (R.alts.length >= RF.MAXALTS) return say('Un riff puede tener hasta ' + (RF.MAXALTS + 1) + ' posiciones.');
+    R.alts.push({ df: 0, ds: 0 }); done(); render();
+    say('Posición ' + (R.alts.length + 1) + ' agregada: empieza igual a la primera. Muévela con sus botones, o toca una nota y escribe otro traste.');
+  }
 
   // ---------- oír la toma tal cual: los toques como se grabaron, sin ajustar ----------
   function stopTake() { takeNodes.forEach((o) => { try { o.stop(); } catch (e) {} }); takeNodes = []; clearTimeout(takeTimer); if (!closed) $('ptake').textContent = '▶ Oír mi toma tal cual'; }
@@ -432,6 +521,7 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
     R.hand = R.steps.length; lastKey = '';
     if (sel && sel.g === 's') { if (sel.a >= R.steps.length) sel = null; else sel.b = Math.min(sel.b, R.steps.length - 1); }
     if (R.take && analyze(R.pick, true)) return;
+    follow();
     done(); controls(); render();
   }
   function stepOp(op) {
@@ -503,7 +593,7 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   }
   function copy(g, noteOnly) {
     if (rec) return;
-    if (noteOnly) {
+    if (noteOnly || g === 'a') {
       if (cur.g !== g || val() == null) return say('Pon el cursor sobre la nota que quieres copiar.');
       clip = { note: +val() }; return say('Copiada la nota ' + clip.note + '. Toca la casilla destino y dale a "Pegar aquí".');
     }
@@ -516,6 +606,7 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
     if (rec) return;
     if (!clip) return say('Todavía no has copiado nada.');
     if (clip.note != null) { if (cur.g !== g) return say('Toca la casilla donde quieres pegar la nota.'); lastKey = ''; return setFret(clip.note); }
+    if (g === 'a') return say('En otra posición solo se pega una nota suelta: cópiala con "Copiar solo la nota".');
     const r = colOf(g);
     if (!r) return say('Toca la casilla donde quieres pegar.');
     const A = G[g], n = R.tuning.length;
@@ -545,6 +636,11 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   function onClick(e) {
     const c = e.target.closest('.c'); if (!c || rec || !c.dataset.g) return;
     if (performance.now() - justDragged < 80) return; // este clic es el final de un arrastre
+    if (c.dataset.g === 'a') {
+      sel = null; cur.g = 'a'; cur.k = +c.dataset.k; cur.p = +c.dataset.p; cur.s = +c.dataset.s; lastKey = '';
+      const v = val(); if (v != null) play(kind, [sm()[cur.s] + v]);
+      return render();
+    }
     const cg = c.dataset.g, cu = cg === 's' ? 1 : inc(), cm = G[cg].n() - 1;
     if (e.shiftKey && cur.g === cg && cm >= 0) { const x = Math.min(Math.round(cur.p / cu), cm), y = Math.min(Math.round(+c.dataset.p / cu), cm); sel = { g: cg, a: Math.min(x, y), b: Math.max(x, y) }; }
     else sel = null;
@@ -591,7 +687,13 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   $('pad').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b || rec) return; if (b.dataset.f === 'del') setFret(null); else { lastKey = ''; setFret(+b.dataset.f); } });
   $('tapz').addEventListener('pointerdown', (e) => { e.preventDefault(); if (rec) tap(e.timeStamp); else say('Primero dale a "Grabar ritmo".'); });
   $('rec').onclick = () => (rec ? recEnd() : recStart());
-  $('play').onclick = toggle; $('hplay').onclick = toggle;
+  $('play').onclick = () => hear(-1); $('hplay').onclick = () => hear(-1);
+  $('anew').onclick = altNew;
+  $('alts').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b || rec) return;
+    if (b.dataset.aa) return altOp(+b.closest('.alt').dataset.k, b.dataset.aa);
+    if (b.dataset.f != null) { if (b.dataset.f === 'del') setFret(null); else { lastKey = ''; setFret(+b.dataset.f); } }
+  });
   $('hiv').onchange = (e) => { R.harm.iv = e.target.value; done(); renderHarm(); };
   $('hroot').onchange = (e) => { R.auto = false; R.harm.root = e.target.value; done(); renderHarm(); };
   $('hscale').onchange = (e) => { R.auto = false; R.harm.scale = e.target.value; done(); renderHarm(); };
@@ -641,7 +743,7 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
     if (d === 8 && Object.keys(R.cells).some((k) => +k.split(',')[0] % 2)) { e.target.value = 16; return say('Hay notas en semicorcheas; bórralas antes de pasar a 8 casillas.'); }
     R.div = d === 16 ? 16 : 8; sel = null; done(); render();
   };
-  $('clear').onclick = () => { if (rec) return; stop(); R.cells = {}; R.steps = []; R.hand = 0; R.log = null; R.take = null; R.passes = null; sel = null; cur.g = 's'; cur.p = 0; done(); controls(); render(); };
+  $('clear').onclick = () => { if (rec) return; stop(); R.cells = {}; R.steps = []; R.alts = []; R.hand = 0; R.log = null; R.take = null; R.passes = null; sel = null; cur.g = 's'; cur.p = 0; done(); controls(); render(); };
 
   function close() {
     if (closed) return;
