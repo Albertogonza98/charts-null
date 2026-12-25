@@ -11,13 +11,14 @@ export const clampTempo = (t) => Math.max(40, Math.min(240, Math.round(+t) || 10
 export const showDiv = (div, cells) => (Object.keys(cells).some((k) => +k.split(',')[0] % 2) ? 16 : div);
 
 // ---------- tablatura de solo lectura ----------
-// Un bloque por compás. v2 la pinta como segunda voz. chords (de riffChords) pone arriba el nombre de cada acorde donde empieza.
+// Un bloque por compás. v2 la pinta como segunda voz. chords (de riffChords y riffNotes) pone arriba el nombre de cada acorde
+// donde empieza, y el de cada nota suelta (más chico) donde cambia.
 export function riffTabHTML({ tuning, bars, div }, cells, v2, chords) {
-  const n = tuning.length, st = 16 / div, cn = new Map((chords || []).filter((c) => c.show).map((c) => [c.p - (c.p % st), c.name]));
+  const n = tuning.length, st = 16 / div, cn = new Map((chords || []).filter((c) => c.show).map((c) => [c.p - (c.p % st), c]));
   let h = '';
   for (let b = 0; b < bars; b++) {
     h += `<div class="tb"><div class="tg" style="grid-template-columns:24px repeat(${esc(div)},minmax(18px,1fr))"><span class="sn sn0"></span>`;
-    if (cn.size) { for (let i = 0; i < div; i++) h += `<span class="cn${i > div - 4 ? ' r' : ''}"><b>${esc(cn.get(b * 16 + i * st) || '')}</b></span>`; h += '<span class="sn sn0"></span>'; }
+    if (cn.size) { for (let i = 0; i < div; i++) { const c = cn.get(b * 16 + i * st); h += `<span class="cn${c && c.note ? ' nt' : i > div - 4 ? ' r' : ''}"><b>${esc(c ? c.name : '')}</b></span>`; } h += '<span class="sn sn0"></span>'; }
     for (let i = 0; i < div; i++) { const x = i * st; h += `<span class="bt ro${x % 4 === 0 ? ' on' : ''}" data-rp="${esc(b * 16 + x)}">${esc(LAB(x))}</span>`; }
     for (let s = n - 1; s >= 0; s--) {
       h += `<span class="sn">${esc(tuning[s])}</span>`;

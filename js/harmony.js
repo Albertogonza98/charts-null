@@ -253,7 +253,8 @@ export function bassMoves({ key, active, next }) {
 // cells['<p>,<cuerda>'] = traste y sm la altura de cada cuerda al aire: regresa, por cada tiempo donde suenan dos notas o más
 // que forman un acorde, {p, name, notes, show}. notes son sus notas de la grave a la aguda, sin repetir. show dice si ese
 // nombre se escribe: cuando cambia, y en el primero de cada compás.
-export function riffChords(cells, sm, key) {
+// Las alturas que suenan en cada tiempo de un riff: [[p, [midis de grave a aguda]]], en orden.
+function riffTimes(cells, sm) {
   const by = new Map(), int = Number.isInteger;
   for (const k of Object.keys(cells || {})) {
     const [p, s] = k.split(',').map(Number), f = cells[k];
@@ -261,10 +262,24 @@ export function riffChords(cells, sm, key) {
     if (!by.has(p)) by.set(p, []);
     by.get(p).push(sm[s] + f);
   }
+  return [...by.keys()].sort((a, b) => a - b).map((p) => [p, by.get(p).sort((a, b) => a - b)]);
+}
+export function riffChords(cells, sm, key) {
   const out = []; let prev = null, bar = -1;
-  for (const p of [...by.keys()].sort((a, b) => a - b)) {
-    const ms = by.get(p).sort((a, b) => a - b), name = ms.length > 1 ? nameNotes(ms.map((m) => m % 12), ms[0] % 12, key) : null, b = Math.floor(p / 16);
+  for (const [p, ms] of riffTimes(cells, sm)) {
+    const name = ms.length > 1 ? nameNotes(ms.map((m) => m % 12), ms[0] % 12, key) : null, b = Math.floor(p / 16);
     if (name) out.push({ p, name, notes: [...new Set(ms.map((m) => nm(m % 12, key)))], show: name !== prev || b !== bar });
+    prev = name; bar = b;
+  }
+  return out;
+}
+// Las notas sueltas de un riff (una línea de bajo, un solo): por cada tiempo donde suena una sola nota, {p, name, show, note}.
+// show dice si el nombre se escribe: cuando la nota cambia, y en la primera de cada compás.
+export function riffNotes(cells, sm, key) {
+  const out = []; let prev = null, bar = -1;
+  for (const [p, ms] of riffTimes(cells, sm)) {
+    const name = ms.length === 1 ? nm(ms[0] % 12, key) : null, b = Math.floor(p / 16);
+    if (name) out.push({ p, name, show: name !== prev || b !== bar, note: true });
     prev = name; bar = b;
   }
   return out;

@@ -120,7 +120,10 @@ function pdfRiffs(d,riffs,y,{W,H,M}){
         for(const k of Object.keys(cells)){const[pp,s]=k.split(',').map(Number),i=pp-w*32;if(!Number.isInteger(pp)||!Number.isInteger(s)||s<0||s>=n||i<0||i>=nb*16)continue;
           const t=lat(cells[k]),tw=d.getTextWidth(t),x=x0+(i+.5)*cw,ys=top+(n-1-s)*sp;d.setFillColor(255,255,255);d.rect(x-tw/2-1,ys-3.6,tw+2,7.2,'F');d.text(t,x,ys+3.1,{align:'center'})}
         d.setFontSize(9.5);let end=-1e9;
-        (p.chords||[]).forEach(ch=>{const i=ch.p-w*32;if(!ch.show||i<0||i>=nb*16)return;const t=lat(ch.name),x=Math.max(x0+i*cw+1,end+4);d.text(t,x,top-4);end=x+d.getTextWidth(t)});
+        // Los acordes van siempre (si chocan se recorren); las notas sueltas van más chicas, centradas en su casilla, y la que choca se omite.
+        (p.chords||[]).slice().sort((a,b)=>a.p-b.p).forEach(ch=>{const i=ch.p-w*32;if(!ch.show||i<0||i>=nb*16)return;const t=lat(ch.name);
+          if(ch.note){d.setFont('helvetica','normal');d.setFontSize(7.5);d.setTextColor(95,95,95);const tw=d.getTextWidth(t),x=x0+(i+.5)*cw-tw/2;if(x<end+1.5)return;d.text(t,x,top-4);end=x+tw}
+          else{d.setFont('helvetica','bold');d.setFontSize(9.5);d.setTextColor(20,20,20);const x=Math.max(x0+i*cw+1,end+4);d.text(t,x,top-4);end=x+d.getTextWidth(t)}});
         y+=rowH;
       }
     });

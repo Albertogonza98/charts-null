@@ -110,19 +110,33 @@ function onRiffs(list) {
 // parte qué acordes lleva el riff que nombra. null si el instrumento no lleva riffs.
 function riffHints(inst = S.tab) {
   const kind = kindOf(inst); if (kind !== 'guitarra' && kind !== 'bajo') return null;
-  const key = song()?.key || 'C', names = [], chords = [];
-  riffsOf(inst).forEach((r) => { const cells = RF.notesToCells(r.notes), sm = stringMidis(kind, r.tuning), add = (n, c) => { names.push(n); chords.push(H.chordList(H.riffChords(c, sm, key)).join(' ')); };
+  const key = song()?.key || 'C', names = [], chords = [], notes = [];
+  riffsOf(inst).forEach((r) => { const cells = RF.notesToCells(r.notes), sm = stringMidis(kind, r.tuning), add = (n, c) => { names.push(n); chords.push(H.chordList(H.riffChords(c, sm, key)).join(' ')); notes.push(H.chordList(H.riffNotes(c, sm, key)).join(' ')); };
     add(r.name, cells); (r.alts || []).forEach((a, k) => add(r.name + ' (' + (k + 2) + ')', RF.altCells(cells, a, r.tuning.length).cells)); });
-  return { names, chords };
+  return { names, chords, notes };
 }
-const hintOf = (hints, text) => { const i = hints ? H.riffNamed(text, hints.names) : -1; return i < 0 ? '' : hints.chords[i]; };
-// Arriba de cada compás de la parte: el acorde del General; si el General no tiene, los acordes del riff que el compás nombra.
+const hintOf = (hints, text, what = 'chords') => { const i = hints ? H.riffNamed(text, hints.names) : -1; return i < 0 ? '' : hints[what][i]; };
+// Las pistas de cada instrumento que lleva riffs: primero el de first (la pestaña abierta), luego los demás de la banda.
+function hintSets(first = S.tab) {
+  return [first, ...(band()?.instruments || [])].filter((x, i, a) => a.indexOf(x) === i).map((inst) => [inst, riffHints(inst)]).filter((z) => z[1] && z[1].names.length);
+}
+// Los acordes de riff que le tocan a un compás: los del riff que ahí nombra la parte de first o, si ese no tiene (una línea de
+// bajo son notas sueltas), los del riff que ahí nombra la parte de otro instrumento. own: el texto del compás de first tal
+// como está en pantalla; sin él se lee de la parte.
+function barHint(sets, first, sid, bid, own) {
+  for (const [inst, h] of sets) { const t = hintOf(h, inst === first && own != null ? own : getPart(inst, sid)?.bars?.[bid]); if (t) return t; }
+  return '';
+}
+// Las notas sueltas del riff que nombra el compás de la parte de first, para cuando no hay acordes que mostrar.
+const barNotes = (sets, first, text) => { const z = sets.find((x) => x[0] === first), t = z ? hintOf(z[1], text, 'notes') : ''; return t ? 'notas ' + t : ''; };
+// Arriba de cada compás de la parte: el acorde del General; si el General no tiene, los acordes del riff que el compás nombra
+// (en esta parte o en la de otro instrumento); si tampoco, las notas sueltas de ese riff.
 function paintCg() {
   if (S.view !== 'song' || !song()) return;
-  const hints = riffHints();
+  const sets = hintSets();
   app.querySelectorAll('.pb .pn').forEach((el) => { const cg = el.parentNode.querySelector('.cg'); if (!cg) return;
-    const g = showChord(S.secs.find((x) => x.id === el.dataset.s)?.chords?.[el.dataset.b] ?? '', song().key), h = g ? '' : hintOf(hints, el.value), t = g || h || '·';
-    if (cg.textContent !== t) cg.textContent = t; cg.classList.toggle('rc', !!h); });
+    const g = showChord(S.secs.find((x) => x.id === el.dataset.s)?.chords?.[el.dataset.b] ?? '', song().key), h = g ? '' : barHint(sets, S.tab, el.dataset.s, el.dataset.b, el.value), nt = g || h ? '' : barNotes(sets, S.tab, el.value), t = g || h || nt || '·';
+    if (cg.textContent !== t) cg.textContent = t; cg.classList.toggle('rc', !!h); cg.classList.toggle('rn', !!nt); });
   paintHarmony();
 }
 // Parte de guitarra o bajo: se ve la hoja o la lista de riffs, no las dos. Las dos están en la página; una va escondida.
@@ -137,7 +151,7 @@ function setPview(v) {
 function riffScale(r, sm) {
   const g = r.harm && Object.hasOwn(RF.SCALES, r.harm.scale) ? r.harm : RF.guessKey((r.notes || []).map((q) => sm[q.s] + q.f)); if (!g || !Object.hasOwn(RF.SCALES, g.scale)) return null;
   const min = g.scale === 'menor' || g.scale === 'dor' || g.scale === 'arm', k = T.KEYS.includes(g.root + (min ? 'm' : '')) ? g.root + (min ? 'm' : '') : 'C', t = T.parseKey(g.root).t;
-  return { root: g.root, name: RF.SCALES[g.scale][0], notes: RF.SCALES[g.scale][1].map((i) => T.nm(t + i, k)) };
+  return { root: g.root, name: RF.SCALES[g.scale][0], notes: RF.SCALES[g.scale][1].map((i) => T.nm(t + i, k)), key: k };
 }
 function paintRiffs() {
   paintCg();
@@ -147,16 +161,16 @@ function paintRiffs() {
   const list = riffsOf(S.tab), cnt = $('rfcount'); if (cnt) cnt.textContent = list.length ? ' (' + list.length + ')' : '';
   box.innerHTML = `<div class="rfhd"><h2>Riffs de ${esc(S.tab)}</h2><button type="button" id="rfnew">+ Nuevo riff</button></div>` + (list.length ? list.map((r) => {
     const cells = RF.notesToCells(r.notes), d = { tuning: r.tuning, bars: r.bars, div: showDiv(r.div, cells) }, sm = stringMidis(kind, r.tuning), h2 = r.harm ? RF.harmCells(cells, sm, r.harm) : null;
-    const key = song()?.key || 'C', ch = H.riffChords(cells, sm, key);
+    const key = song()?.key || 'C', ch = H.riffChords(cells, sm, key), g = riffScale(r, sm), nkey = g ? g.key : key, nts = H.riffNotes(cells, sm, nkey); // las notas sueltas se escriben como la escala del riff
     return `<div class="rfitem" data-rf="${esc(r.id)}"><div class="rfmeta"><b>${esc(r.name)}</b><small>${esc(r.bars)} ${r.bars === 1 ? 'compás' : 'compases'} · afinación ${esc(r.tuning.join(' '))}</small><span class="sp"></span>
       <button type="button" class="sm" data-rfa="play">${rfPlay === r.id ? '■ Parar' : '▶ Oír'}</button>${h2 ? `<button type="button" class="sm" data-rfa="both">${rfPlay === r.id + '|2' ? '■ Parar' : '▶ Oír las dos'}</button>` : ''}
       <button type="button" class="sm" data-rfa="edit">Editar</button><button type="button" class="sm" data-rfa="more" aria-expanded="${rfMore === r.id}" aria-label="Cambiar el nombre, duplicar, exportar o borrar ${esc(r.name)}">···</button></div>
       ${rfMore === r.id ? `<div class="rfmore"><input maxlength="40" value="${esc(r.name)}" aria-label="Nombre del riff" autocomplete="off"><button type="button" class="sm" data-rfa="rename">Guardar nombre</button><button type="button" class="sm" data-rfa="dup">Duplicar</button><button type="button" class="sm" data-rfa="tdn" title="Bajar este riff medio tono">Tono −½</button><button type="button" class="sm" data-rfa="tup" title="Subir este riff medio tono">Tono +½</button><button type="button" class="sm" data-rfa="mid">Bajar MIDI</button><button type="button" class="sm" data-rfa="xml">Bajar MusicXML</button><button type="button" class="sm ghost" data-rfa="del">Borrar</button></div>` : ''}
-      <div class="tabs2">${riffTabHTML(d, cells, false, ch)}</div>
-      <div class="rfinfo">${(() => { const g = riffScale(r, sm); return g ? `<p><span>Tono del riff:</span> <b>${esc(g.root)}</b> · escala ${esc(g.name)}: <b>${esc(g.notes.join(' '))}</b></p>` : ''; })()}
+      <div class="tabs2">${riffTabHTML(d, cells, false, [...ch, ...nts])}</div>
+      <div class="rfinfo">${(() => { return g ? `<p><span>Tono del riff:</span> <b>${esc(g.root)}</b> · escala ${esc(g.name)}: <b>${esc(g.notes.join(' '))}</b></p>` : ''; })()}${nts.length ? `<p><span>Notas sueltas que toca:</span> <b>${esc(H.chordList(nts).join(' '))}</b></p>` : ''}
       ${H.chordList(ch).map((nm) => { const w = H.degWords(nm, key), sc = H.chordScales(nm, key); return `<p><b>${esc(nm)}</b> <small>notas ${esc(ch.find((x) => x.name === nm).notes.join(' '))}${w ? ' · ' + esc(w) : ''}</small>${sc.length ? `<small class="sc">Escalas que le quedan: ${sc.map((z) => esc(z.name) + ' (' + esc(z.notes.join(' ')) + ')').join(' · ')}</small>` : ''}</p>`; }).join('')}</div>
       ${h2 ? `<p class="rfv2">Segunda voz: ${esc(RF.harmLabel(r.harm))}${h2.miss ? ' · ' + esc(h2.miss) + ' nota(s) fuera del brazo' : ''}</p><div class="tabs2">${riffTabHTML(d, h2.cells, true)}</div>` : ''}
-      ${(r.alts || []).map((a, k) => { const ac = RF.altCells(cells, a, r.tuning.length); return `<p class="rfv2 rfalt"><b>Posición ${esc(k + 2)}</b> · ${esc(RF.altLabel(a))}${ac.miss ? ' · ' + esc(ac.miss) + ' nota(s) fuera del brazo' : ''} <button type="button" class="sm" data-rfa="alt" data-k="${esc(k)}">${rfPlay === r.id + '|a' + k ? '■ Parar' : '▶ Oír'}</button></p><div class="tabs2">${riffTabHTML(d, ac.cells, false, H.riffChords(ac.cells, sm, key))}</div>`; }).join('')}</div>`; }).join('')
+      ${(r.alts || []).map((a, k) => { const ac = RF.altCells(cells, a, r.tuning.length); return `<p class="rfv2 rfalt"><b>Posición ${esc(k + 2)}</b> · ${esc(RF.altLabel(a))}${ac.miss ? ' · ' + esc(ac.miss) + ' nota(s) fuera del brazo' : ''} <button type="button" class="sm" data-rfa="alt" data-k="${esc(k)}">${rfPlay === r.id + '|a' + k ? '■ Parar' : '▶ Oír'}</button></p><div class="tabs2">${riffTabHTML(d, ac.cells, false, [...H.riffChords(ac.cells, sm, key), ...H.riffNotes(ac.cells, sm, nkey)])}</div>`; }).join('')}</div>`; }).join('')
     : '<p>Todavía no hay riffs. Un riff se escribe una vez y se nombra en los compases donde va.</p>');
 }
 // Indicaciones de la parte: en guitarra y bajo, los nombres de sus riffs van en lugar de los "RIFF A" y "RIFF B" fijos.
@@ -277,15 +291,15 @@ function orphans(inst) {
 }
 const legacyPart = (inst) => {
   const L = legacy(); L.title = L.title + ' — ' + inst;
-  const hints = riffHints(inst);
+  const sets = hintSets(inst);
   L.sections.forEach((ls, i) => { const x = S.secs[i], p = getPart(inst, x.id);
     ls.subs = (x.barIds || []).map((id) => p?.bars?.[id] || '');
-    if (hints) ls.hints = ls.subs.map((t) => hintOf(hints, t));
+    if (sets.length) ls.hints = (x.barIds || []).map((id, k) => barHint(sets, inst, x.id, id, ls.subs[k]) || barNotes(sets, inst, ls.subs[k]));
     const extra = (p?.notes || '').trim(); ls.notes = [ls.notes, extra && inst + ': ' + extra].filter(Boolean).join(' · ');
     ls.tab = p?.tab || ''; });
   const kind = kindOf(inst);
   if (kind === 'guitarra' || kind === 'bajo') L.riffs = riffsOf(inst).map((r) => {
-    const cells = RF.notesToCells(r.notes), sm = stringMidis(kind, r.tuning), one = (label, c) => ({ label, cells: c, chords: H.riffChords(c, sm, L.key || 'C') });
+    const cells = RF.notesToCells(r.notes), sm = stringMidis(kind, r.tuning), one = (label, c) => ({ label, cells: c, chords: [...H.riffChords(c, sm, L.key || 'C'), ...H.riffNotes(c, sm, L.key || 'C')] });
     return { name: r.name, tuning: r.tuning, bars: r.bars, parts: [one('', cells), ...(r.alts || []).map((a, k) => one('Posición ' + (k + 2) + ' · ' + RF.altLabel(a), RF.altCells(cells, a, r.tuning.length).cells))] };
   });
   return L;
@@ -636,8 +650,8 @@ const hsecs = () => S.secs.map((x) => ({ id: x.id, name: x.name, bars: (x.barIds
 // riff que ahí nombra una parte de guitarra o de bajo; primero la de la pestaña abierta. Lo que se escribe en el chart sigue
 // saliendo de hsecs().
 function asecs() {
-  const insts = [S.tab, ...(band()?.instruments || [])].filter((x, i, a) => a.indexOf(x) === i), hs = insts.map((inst) => [inst, riffHints(inst)]).filter((z) => z[1] && z[1].names.length);
-  return hs.length ? H.withRiffChords(hsecs(), (sid, bid) => { for (const [inst, h] of hs) { const t = hintOf(h, getPart(inst, sid)?.bars?.[bid]); if (t) return t; } return ''; }) : hsecs();
+  const sets = hintSets();
+  return sets.length ? H.withRiffChords(hsecs(), (sid, bid) => barHint(sets, S.tab, sid, bid)) : hsecs();
 }
 // La función del acorde en palabras; para una dominante secundaria, con el acorde al que empuja.
 const fnWords = (sym, fn, key) => H.plainFn(fn, String(fn).startsWith('Dominante secundaria') ? H.nextChords({ key, active: sym, next: null, chart: [], sev: false })[0]?.sym : '');

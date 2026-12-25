@@ -449,4 +449,25 @@ t('riffs en el análisis: sin secciones o sin quien llene no truena', () => {
   assert.deepEqual(H.withRiffChords([{ id: 'x', name: 'A' }], fill), [{ id: 'x', name: 'A', bars: [] }]);
 });
 
+// ---------- las notas sueltas de un riff (una línea de bajo, un solo) ----------
+const BASS = [28, 33, 38, 43]; // bajo de cuatro cuerdas: E A D G
+t('notas sueltas: cada tiempo con una sola nota da su nombre, y cuáles se escriben', () => {
+  // E E G A | A, y en medio un tiempo con dos notas (eso es acorde, no nota suelta)
+  const cells = { '0,0': 0, '4,0': 0, '8,0': 3, '12,1': 0, '14,1': 2, '14,2': 4, '16,1': 0 };
+  const ns = H.riffNotes(cells, BASS, 'Em');
+  assert.deepEqual(ns.map((x) => [x.p, x.name, x.show]), [[0, 'E', true], [4, 'E', false], [8, 'G', true], [12, 'A', true], [16, 'A', true]]);
+  assert.ok(ns.every((x) => x.note === true));
+  assert.deepEqual(H.chordList(ns), ['E', 'G', 'A']);
+});
+t('notas sueltas: las alteraciones se escriben según el tono', () => {
+  assert.deepEqual(H.riffNotes({ '0,0': 2, '4,0': 4 }, BASS, 'E').map((x) => x.name), ['F#', 'G#']);
+  assert.deepEqual(H.riffNotes({ '0,0': 2, '4,0': 4 }, BASS, 'Db').map((x) => x.name), ['Gb', 'Ab']);
+});
+t('notas sueltas: un riff de puros acordes no tiene, y los datos raros no truenan', () => {
+  assert.deepEqual(H.riffNotes({ ...E7s9(0), ...E9(8) }, DROP, 'E'), []);
+  assert.deepEqual(H.riffNotes({}, BASS, 'C'), []);
+  assert.deepEqual(H.riffNotes(null, BASS, 'C'), []);
+  assert.deepEqual(H.riffNotes({ '0,9': 5, 'x': 1, '2,0': 'a' }, BASS, 'C'), []);
+});
+
 console.log(n + ' pruebas de armonía pasaron');
