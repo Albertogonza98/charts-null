@@ -1,0 +1,174 @@
+// Riffs: forma del documento, limpieza al leer, análisis de la toma grabada, operaciones de la cuadrícula y segunda voz.
+// Funciones puras: sin DOM y sin audio.
+import { parseKey } from './theory.js';
+
+// Escalas de la segunda voz, intervalos (en grados de la escala) y nombres de la tónica.
+export const SCALES = { mayor: ['mayor', [0, 2, 4, 5, 7, 9, 11]], menor: ['menor natural', [0, 2, 3, 5, 7, 8, 10]], mix: ['mixolidia (acordes 7)', [0, 2, 4, 5, 7, 9, 10]], dor: ['dórica (acordes m7)', [0, 2, 3, 5, 7, 9, 10]], arm: ['menor armónica', [0, 2, 3, 5, 7, 8, 11]] };
+export const HIV = { no: ['sin segunda voz', 0], '3u': ['tercera arriba', 2], '3d': ['tercera abajo', -2], '4u': ['cuarta arriba', 3], '5u': ['quinta arriba', 4], '6u': ['sexta arriba', 5], '6d': ['sexta abajo', -5], '8u': ['octava arriba', 7], '8d': ['octava abajo', -7] };
+export const ROOTS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+export const BARS = [1, 2, 4, 8], MAXFRET = 24, MAXCOLS = 256, MAXSTEPS = 128;
+
+// ---------- forma y limpieza ----------
+// steps: las pisadas en orden, una por columna: {cuerda: traste}; {} es un hueco. La cuerda 0 es la más grave.
+// notes: el resultado con tiempo: [{p, s, f}] con p en semicorcheas desde el inicio (16 por compás), s la cuerda y f el traste.
+// En memoria el editor usa cells['<p>,<s>'] = f.
+const NOTE = /^[A-G][#b]?$/, isInt = Number.isInteger;
+const fretOk = (f) => isInt(f) && f >= 0 && f <= MAXFRET;
+export const notesToCells = (notes) => { const c = {}; for (const q of notes || []) c[q.p + ',' + q.s] = q.f; return c; };
+export const cellsToNotes = (cells) => Object.keys(cells).map((k) => { const [p, s] = k.split(',').map(Number); return { p, s, f: cells[k] }; }).sort((a, b) => a.p - b.p || a.s - b.s);
+export const stepCount = (steps) => steps.filter((s) => Object.keys(s).length).length;
+// Un riff leído de la base lo pudo escribir cualquier integrante con la forma que quiera: aquí queda con la forma
+// que la app espera, o null si no se puede usar. Solo salen los campos conocidos.
+export function cleanRiff(x) {
+  if (!x || typeof x !== 'object' || typeof x.inst !== 'string' || typeof x.name !== 'string') return null;
+  const name = x.name.trim().slice(0, 40); if (!name) return null;
+  if (!Array.isArray(x.tuning) || x.tuning.length < 4 || x.tuning.length > 7 || !x.tuning.every((s) => typeof s === 'string' && NOTE.test(s))) return null;
+  const tuning = x.tuning.slice(), n = tuning.length, bars = BARS.includes(x.bars) ? x.bars : 2, div = x.div === 16 ? 16 : 8;
+  const steps = []; let full = 0;
+  for (const st of Array.isArray(x.steps) ? x.steps.slice(0, MAXCOLS) : []) {
+    const o = {};
+    if (st && typeof st === 'object') for (let s = 0; s < n; s++) if (Object.hasOwn(st, s) && fretOk(st[s])) o[s] = st[s];
+    if (Object.keys(o).length && ++full > MAXSTEPS) break;
+    steps.push(o);
+  }
+  while (steps.length && !Object.keys(steps[steps.length - 1]).length) steps.pop();
+  const cells = {};
+  for (const q of Array.isArray(x.notes) ? x.notes.slice(0, 4096) : []) if (q && typeof q === 'object' && isInt(q.p) && q.p >= 0 && q.p < bars * 16 && isInt(q.s) && q.s >= 0 && q.s < n && fretOk(q.f)) cells[q.p + ',' + q.s] = q.f;
+  const out = { id: x.id, inst: x.inst, name, order: Number.isFinite(x.order) ? x.order : 0, tuning, bars, div, steps, notes: cellsToNotes(cells),
+    updatedBy: typeof x.updatedBy === 'string' ? x.updatedBy : '', updatedAt: Number.isFinite(x.updatedAt) ? x.updatedAt : 0 };
+  const h = x.harm;
+  if (h && typeof h === 'object' && typeof h.iv === 'string' && h.iv !== 'no' && Object.hasOwn(HIV, h.iv) && ROOTS.includes(h.root) && typeof h.scale === 'string' && Object.hasOwn(SCALES, h.scale)) out.harm = { iv: h.iv, root: h.root, scale: h.scale };
+  return out;
+}
+// Nombre para un riff nuevo: RIFF A, RIFF B... el primero que no esté en uso.
+export function riffName(used) {
+  const u = new Set((used || []).map((x) => String(x).trim().toUpperCase()));
+  for (let i = 0; i < 26; i++) { const nm = 'RIFF ' + String.fromCharCode(65 + i); if (!u.has(nm)) return nm; }
+  for (let i = 27; ; i++) if (!u.has('RIFF ' + i)) return 'RIFF ' + i;
+}
+
+// ---------- análisis de la toma grabada ----------
+export const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+// Toques (ms desde el inicio de la vuelta) a casillas de semicorchea, sin dos notas en la misma casilla.
+export function quantize(ts, sx) {
+  const pos = [], fr = [];
+  ts.forEach((ms) => {
+    const v = ms / sx, n = pos.length; let p = Math.max(0, Math.floor(v + 0.5));
+    if (n && p <= pos[n - 1]) {
+      // dos toques en la misma casilla: si el anterior se había redondeado hacia arriba y hay lugar, ese se regresa una; si no, este se recorre
+      if (p === pos[n - 1] && fr[n - 1] < 0 && pos[n - 1] >= 1 && (n < 2 || pos[n - 2] < pos[n - 1] - 1)) { pos[n - 1]--; fr[n - 1] += 1; }
+      else p = pos[n - 1] + 1;
+    }
+    pos.push(p); fr.push(v - p);
+  });
+  return pos;
+}
+const MAXBARS = 8;
+const filled = (steps) => steps.map((s, i) => (Object.keys(s).length ? i : -1)).filter((i) => i >= 0);
+// De los toques grabados (ms desde el primer tiempo) y las pisadas escritas sale el riff con tiempo.
+// steps se corta primero a `hand` (las escritas a mano): las que agregó un análisis anterior no cuentan.
+// multi: la toma son varias vueltas del riff y se usa la más parecida a las demás (o la que diga pick).
+export function analyzeTake({ times: raw, beatMs, bars, multi, pick, steps: given, hand, strings }) {
+  if (!Array.isArray(raw) || !raw.length || !(beatMs > 0)) return null;
+  const sx = beatMs / 4, steps = (given || []).map((x) => ({ ...x }));
+  if (!(hand >= 0) || hand > steps.length) hand = steps.length;
+  steps.length = hand;
+  const N = filled(steps).length; if (!N) return null;
+  // 1. Desfase parejo: si casi todos los toques caen igual de tarde (o antes) respecto a la cuadrícula, se compensa.
+  let C = 0, S = 0;
+  raw.forEach((t) => { const a = 2 * Math.PI * (((t % sx) + sx) % sx) / sx; C += Math.cos(a); S += Math.sin(a); });
+  const off = raw.length >= 4 && Math.hypot(C, S) / raw.length > 0.5 ? Math.atan2(S, C) / (2 * Math.PI) * sx : 0;
+  const times = raw.map((t) => t - off);
+  // 2. Cada vuelta del riff por separado, a casillas.
+  let passes;
+  if (multi) {
+    const L = bars * 16, by = new Map();
+    times.forEach((t) => { const k = Math.floor((t + sx / 2) / (L * sx)); if (!by.has(k)) by.set(k, []); by.get(k).push(t - k * L * sx); });
+    const all = [...by.entries()].sort((x, y) => x[0] - y[0]).map((e) => quantize(e[1], sx).filter((q) => q < L));
+    const med = median(all.map((x) => x.length));
+    passes = all.filter((x) => x.length >= Math.max(2, med * 0.6)); // fuera las vueltas a medias, como el último toque suelto
+    if (!passes.length) passes = all;
+  } else passes = [quantize(times, sx).filter((q) => q < MAXBARS * 16)];
+  // 3. Se usa la vuelta más parecida a las demás (no un promedio), o la que se elija a mano.
+  const dist = (x, y) => { const X = new Set(x), Y = new Set(y); let d = 0; X.forEach((q) => { if (!Y.has(q)) d++; }); Y.forEach((q) => { if (!X.has(q)) d++; }); return d; };
+  let best = 0, bestD = Infinity;
+  passes.forEach((x, i) => { const d = passes.reduce((acc, y) => acc + dist(x, y), 0); if (d < bestD) { bestD = d; best = i; } });
+  const use = pick != null && passes[pick] ? pick : best, taps = passes[use];
+  // 4. Más toques que pisadas escritas: las que faltan se agregan repitiendo la última.
+  const extra = Math.max(0, taps.length - N), last = steps[filled(steps)[N - 1]];
+  for (let i = 0; i < extra; i++) steps.push({ ...last });
+  const ord = filled(steps), cells = {};
+  taps.forEach((pos, j) => { const st = steps[ord[j]]; for (const k in st) if (+k < strings) cells[pos + ',' + k] = st[k]; });
+  let nb = bars;
+  if (!multi && taps.length) { const need = Math.ceil((taps[taps.length - 1] + 1) / 16); nb = BARS.find((x) => x >= need) || 8; }
+  // la cuadrícula se elige sola: 16 casillas si algún toque cayó entre corcheas
+  return { steps, hand, cells, bars: nb, div: taps.some((x) => x % 2) ? 16 : 8, passes, best, pick: use, off: Math.round(off), extra, used: taps.length, written: N };
+}
+
+// ---------- mover y pegar ----------
+// Las dos cuadrículas se tratan como una lista de columnas: en las pisadas una columna es una pisada,
+// en el resultado una casilla de tiempo. Nada de esto cambia lo que recibe.
+// Mover no pierde nada: lo que estaba en el camino pasa al otro lado del tramo; hacia el final, queda un hueco.
+export function movedSteps(orig, a, b, d) {
+  const arr = orig.map((x) => ({ ...x })), len = b - a + 1, na = Math.max(0, a + d), block = arr.splice(a, len);
+  while (arr.length < na) arr.push({});
+  arr.splice(na, 0, ...block);
+  return { steps: arr, a: na, b: na + len - 1 };
+}
+// El resultado visto como columnas de la cuadrícula visible (div casillas por compás)...
+export function tcols(cells, bars, div) {
+  const st = 16 / div, a = Array.from({ length: bars * div }, () => ({}));
+  for (const k in cells) { const [p, q] = k.split(','), c = +p / st; if (isInt(c) && a[c]) a[c][q] = cells[k]; }
+  return a;
+}
+// ...y de vuelta. Lo que no está en la cuadrícula visible (una nota entre corcheas vista a 8 casillas) se conserva.
+export function tset(cells, arr, bars, div) {
+  const st = 16 / div, total = bars * div, out = {};
+  for (const k in cells) { const c = +k.split(',')[0] / st; if (!isInt(c) || c >= total) out[k] = cells[k]; }
+  arr.slice(0, total).forEach((col, i) => { for (const q in col) out[(i * st) + ',' + q] = col[q]; });
+  return out;
+}
+// Recorre todas las notas d semicorcheas; lo que se sale por un lado entra por el otro.
+export function shiftCells(cells, d, bars) {
+  const total = bars * 16, out = {};
+  for (const k in cells) { const [p, s] = k.split(','); out[((((+p + d) % total) + total) % total) + ',' + s] = cells[k]; }
+  return out;
+}
+// Pegar columnas en `at`: en las pisadas ('s') inserta y recorre lo demás; en el resultado ('t') reemplaza y se detiene al final.
+export function pasteCols(g, arr, at, cols) {
+  const a = arr.map((x) => ({ ...x })), c = cols.map((x) => ({ ...x }));
+  if (g === 's') { while (a.length < at) a.push({}); a.splice(at, 0, ...c); return { arr: a, fit: c.length }; }
+  const fit = c.slice(0, Math.max(0, a.length - at));
+  fit.forEach((x, i) => { a[at + i] = x; });
+  return { arr: a, fit: fit.length };
+}
+
+// ---------- segunda voz ----------
+// Cada nota sube o baja un intervalo contado en grados de la escala elegida (tercera = 2 grados).
+// Una nota que no está en la escala conserva su alteración: se mueve su grado de abajo y se le suma la misma diferencia.
+export function harmMidi(m, rootPc, scale, steps) {
+  const rel = (((m - rootPc) % 12) + 12) % 12, base = m - rel;
+  let d = 0; scale.forEach((x, i) => { if (x <= rel) d = i; });
+  const t = d + steps, idx = ((t % 7) + 7) % 7;
+  return base + Math.floor(t / 7) * 12 + scale[idx] + (rel - scale[d]);
+}
+// La segunda voz colocada en cuerdas y trastes, lo más cerca de donde está la mano. sm: altura MIDI de cada cuerda al aire.
+// miss cuenta las notas que no caben en el brazo.
+export function harmCells(cells, sm, harm) {
+  const out = {}; let miss = 0;
+  if (!harm || harm.iv === 'no' || !Object.hasOwn(HIV, harm.iv) || !Object.hasOwn(SCALES, harm.scale) || !ROOTS.includes(harm.root)) return { cells: out, miss };
+  const sc = SCALES[harm.scale][1], rp = ROOTS.indexOf(harm.root), steps = HIV[harm.iv][1], cols = {};
+  for (const k in cells) { const [p, q] = k.split(',').map(Number); if (q < sm.length) (cols[p] = cols[p] || []).push([q, +cells[k]]); }
+  for (const p in cols) {
+    const used = new Set();
+    cols[p].sort((x, y) => x[0] - y[0]).forEach(([q, f]) => {
+      const m2 = harmMidi(sm[q] + f, rp, sc, steps); let best = null, cost = 1e9;
+      sm.forEach((open, z) => { const fr = m2 - open; if (used.has(z) || fr < 0 || fr > MAXFRET) return; const c = Math.abs(fr - f) + (z === q ? 0 : 0.5); if (c < cost) { cost = c; best = [z, fr]; } });
+      if (best) { used.add(best[0]); out[p + ',' + best[0]] = best[1]; } else miss++;
+    });
+  }
+  return { cells: out, miss };
+}
+// Tono y escala con que empieza la segunda voz: los del tono de la canción.
+export function harmDefault(key) { const p = parseKey(key); return { iv: 'no', root: ROOTS[p.t], scale: p.min ? 'menor' : 'mayor' }; }
+export const harmLabel = (h) => (h && Object.hasOwn(HIV, h.iv) && Object.hasOwn(SCALES, h.scale) ? HIV[h.iv][0] + ' en ' + h.root + ' ' + SCALES[h.scale][0] : '');
