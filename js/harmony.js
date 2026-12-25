@@ -1,6 +1,6 @@
 // Armonía del chart: cómo se escribe cada nota, qué escalas le quedan a un acorde, el análisis de la canción en orden,
 // qué acordes pueden seguir y qué bajos se pueden mover. Funciones puras: sin DOM y sin estado.
-import { chord, qtype, pcOf, nm, parseKey, keyLabel, DIA, tok, toks, roman, judge, palette } from './theory.js';
+import { chord, qtype, pcOf, nm, parseKey, keyLabel, DIA, KEYS, tok, toks, roman, judge, palette } from './theory.js';
 import { chordTones } from './instruments.js';
 
 // ---------- nombres de notas ----------
@@ -73,6 +73,26 @@ export function songHarmony(secs, key) {
       else if (k.k === 'nc') items.push({ sym: 'N.C.', rom: '', fn: 'sin acorde' });
       else if (k.k === 'bad') items.push({ sym: t, rom: '', fn: 'no reconocido' }); });
     return { id: f.bar, n: f.n, rep: f.rep, items }; }) }));
+}
+// Tono que mejor explica los acordes de la canción, o null si no hay acordes. cur: el tono que tiene ahora.
+// Cada acorde vale 1 si es del tono, medio punto si es prestado o dominante de paso y 0 si queda fuera. Entre tonos que
+// explican igual los acordes (Do mayor y La menor) gana el que tiene más peso en su acorde de casa: cuánto aparece, si la
+// canción empieza con él y si termina con él. Si el tono actual empata con el mejor, se queda.
+export function guessSongKey(secs, cur) {
+  const cs = [];
+  flat(secs).forEach((f) => chordsOf(f.text).forEach((t) => { const c = chord(t); if (c) cs.push(c); }));
+  if (!cs.length) return null;
+  const score = (k) => {
+    const p = parseKey(k), home = (c) => pcOf(c.r) === p.t && qtype(c.q) === (p.min ? 'min' : 'maj');
+    let fit = 0, at = 0;
+    cs.forEach((c) => { const j = judge(c, k); fit += j === 'Fuera del tono' ? 0 : /^(Tónica|Subdominante|Dominante)$/.test(j) || j.startsWith('Dominante (menor armónica)') ? 1 : 0.5; if (home(c)) at++; });
+    return (fit / cs.length) * 10 + at / cs.length + (home(cs[0]) ? 0.5 : 0) + (home(cs[cs.length - 1]) ? 0.5 : 0);
+  };
+  let best = null, top = -1;
+  for (const k of KEYS) { const v = score(k); if (v > top + 1e-9) { top = v; best = k; } }
+  const pc = parseKey(cur), pb = parseKey(best);
+  if (KEYS.includes(cur) && (score(cur) >= top - 1e-9 || (pc.t === pb.t && pc.min === pb.min))) return cur;
+  return best;
 }
 // Acorde activo (el último del compás), el acorde que sigue en la canción y los acordes distintos del chart, en orden.
 export function activeOf(secs, secId, barId) {

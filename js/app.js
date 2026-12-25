@@ -34,8 +34,10 @@ function secData(order, name, bars, o = {}) {
   (Array.isArray(bars) ? bars : Array(bars).fill('')).forEach((c) => { const id = newId(); barIds.push(id); chords[id] = c; });
   return { order, name, repeat: 1, meter: '', group: '', nav: '', notes: '', barIds, chords, ...o };
 }
-function newSongData(c) {
-  const songDoc = { title: c.title, version: c.version || 'v1', tempo: c.tempo || '120', meter: c.meter || '4/4', key: c.key || 'C', feel: c.feel || '', updatedBy: S.user.name, updatedAt: Date.now(), createdAt: Date.now() };
+// auto: el tono de la canción sale de sus acordes (canción nueva, o texto importado que no trae tono).
+function newSongData(c, auto) {
+  const g = auto ? H.guessSongKey(c.sections.map((x, i) => ({ id: 's' + i, name: x.name, bars: (Array.isArray(x.bars) ? x.bars : []).map((text, j) => ({ id: 'b' + j, text })) })), c.key || 'C') : null;
+  const songDoc = { title: c.title, version: c.version || 'v1', tempo: c.tempo || '120', meter: c.meter || '4/4', key: g || c.key || 'C', keyAuto: !!auto, feel: c.feel || '', updatedBy: S.user.name, updatedAt: Date.now(), createdAt: Date.now() };
   const secs = c.sections.map((s, i) => secData((i + 1) * 1000, s.name, s.bars, { repeat: s.repeat || 1, repFrom: s.repFrom || '', repTo: s.repTo || '', meter: s.meter || '', group: s.group || '', nav: s.nav || '', notes: s.notes || '' }));
   return [songDoc, secs];
 }
@@ -209,6 +211,7 @@ function writeSec(secId, field, value, delay = 450, record = true) {
   const k = secId + '|' + field, p = pending.get(k);
   if (p) clearTimeout(p.timer);
   const run = () => { pending.delete(k); S.store.updateSection(S.bandId, S.songId, secId, { [field]: value }).catch(failed); touchSong(); if (field.startsWith('chords.')) markReview(secId, [field.slice(7)]); };
+  if (field.startsWith('chords')) keyLater();
   if (!delay) return run();
   pending.set(k, { value, timer: setTimeout(run, delay) });
 }
@@ -266,9 +269,10 @@ function onSongs() {
   else if (S.view === 'song') {
     const s = song(); if (!s) return;
     if (!$('secs')) return renderSong(false);
-    for (const [id, f] of [['t', 'title'], ['ver', 'version'], ['tempo', 'tempo'], ['meter', 'meter'], ['feel', 'feel'], ['key', 'key']]) {
-      const el = $(id); if (el && document.activeElement !== el && !pending.has('song|' + f) && el.value !== String(s[f] ?? '')) { el.value = s[f] ?? ''; if (f === 'key') { renderSide(); analyze(); } }
+    for (const [id, f] of [['t', 'title'], ['ver', 'version'], ['tempo', 'tempo'], ['meter', 'meter'], ['feel', 'feel']]) {
+      const el = $(id); if (el && document.activeElement !== el && !pending.has('song|' + f) && el.value !== String(s[f] ?? '')) el.value = s[f] ?? '';
     }
+    const ke = $('key'); if (ke && document.activeElement !== ke && !pending.has('song|key') && ke.dataset.sig !== keySig(s)) { paintKey(); renderSide(); analyze(); }
   }
 }
 
@@ -326,13 +330,13 @@ function renderSongs() {
     ${list.length ? `<ul class="songs">${list.map((s) => `<li><a href="#c/${esc(s.id)}"><b>${esc(s.title || 'Sin título')}</b><small>${esc(s.key || '')} · ${esc(s.tempo || '')} · ${esc(s.meter || '')}${s.updatedBy ? ' · ' + esc(s.updatedBy) + ' ' + esc(ago(s.updatedAt)) : ''}</small></a><span>${esc(s.version || '')}</span></li>`).join('')}</ul>`
       : `<section class="card empty"><h2>Aún no hay canciones</h2><p>Empieza con la plantilla del manual o importa un chart copiado como texto desde Charts de la banda.</p></section>`}`);
   if ($('bsel')) $('bsel').onchange = (e) => { setBand(e.target.value); renderSongs(); };
-  $('ns').onclick = async () => { $('ns').disabled = true; const [sd, secs] = newSongData(TPL()); try { const id = await S.store.createSong(S.bandId, sd, secs); location.hash = 'c/' + id; } catch (e) { failed(e); $('ns').disabled = false; } };
+  $('ns').onclick = async () => { $('ns').disabled = true; const [sd, secs] = newSongData(TPL(), true); try { const id = await S.store.createSong(S.bandId, sd, secs); location.hash = 'c/' + id; } catch (e) { failed(e); $('ns').disabled = false; } };
   $('imp').onclick = () => openImport();
 }
 function openImport() {
   $('ovh').textContent = 'Pega el texto del chart'; $('ovt').value = ''; $('ovt').readOnly = false; $('ovgo').hidden = false; $('ov').hidden = false; $('ovt').focus();
   $('ovgo').onclick = async () => { const c = parseText($('ovt').value); if (!c.sections.length) return toast('No encontré secciones en ese texto');
-    const [sd, secs] = newSongData(c); $('ov').hidden = true; try { const id = await S.store.createSong(S.bandId, sd, secs); location.hash = 'c/' + id; } catch (e) { failed(e); } };
+    const [sd, secs] = newSongData(c, !/TONO:\s*[A-G]/i.test($('ovt').value)); $('ov').hidden = true; try { const id = await S.store.createSong(S.bandId, sd, secs); location.hash = 'c/' + id; } catch (e) { failed(e); } };
 }
 
 function renderBand() {
@@ -381,7 +385,7 @@ function openSong(id) {
   }
   renderSong(false);
 }
-function closeSong() { if (!S.songId) return; closeRiffEditor(); stopRiff(); flushAll(); U.secs && U.secs(); U.pres && U.pres(); U.parts && U.parts(); U.riffs && U.riffs(); U.secs = U.pres = U.parts = U.riffs = null; S.songId = null; S.secs = []; S.pres = []; S.parts = []; S.riffs = []; rfPlay = rfMore = null; }
+function closeSong() { if (!S.songId) return; clearTimeout(keyT); closeRiffEditor(); stopRiff(); flushAll(); U.secs && U.secs(); U.pres && U.pres(); U.parts && U.parts(); U.riffs && U.riffs(); U.secs = U.pres = U.parts = U.riffs = null; S.songId = null; S.secs = []; S.pres = []; S.parts = []; S.riffs = []; rfPlay = rfMore = null; }
 const sigOf = (secs) => secs.map((s) => [s.id, s.order, (s.barIds || []).join(','), s.repeat, s.repFrom || '', s.repTo || ''].join(':')).join('|');
 function onSecs(list) {
   list.sort((a, b) => (a.order || 0) - (b.order || 0));
@@ -417,15 +421,30 @@ function renderSong(keepFocus) {
   bindSong(); renderSide(); forma(); analyze(); paintPresence(); paintHelper(); paintRiffs(); app.querySelectorAll('.pn').forEach(fitPn);
   if (fk) { const el = app.querySelector(fk); if (el) { el.focus(); try { if (pos != null) el.setSelectionRange(pos, pos); } catch (e) {} } }
 }
+// Tono de la canción. Con keyAuto sale de los acordes escritos: la primera opción del selector lo dice y lo muestra.
+const keySig = (s) => (s.keyAuto ? 'auto|' : '') + (s.key || '');
+function keyOptsHTML(s) {
+  return `<option value="auto"${s.keyAuto ? ' selected' : ''}>${s.keyAuto ? esc(s.key) + ' · ' + esc(T.keyLabel(s.key)) + ' (automático)' : 'Automático: según los acordes'}</option>`
+    + T.KEYS.map((k) => `<option value="${esc(k)}"${!s.keyAuto && k === s.key ? ' selected' : ''}>${esc(k)} · ${esc(T.keyLabel(k))}</option>`).join('');
+}
+function paintKey() { const el = $('key'), s = song(); if (!el || !s) return; el.innerHTML = keyOptsHTML(s); el.dataset.sig = keySig(s); }
+// Después de cambiar acordes, el tono sigue a lo que está escrito. Solo lo escribe quien hizo el cambio, no quien lo recibe.
+let keyT = 0;
+function autoKey() {
+  const s = song(); if (!s || !s.keyAuto || S.view !== 'song') return;
+  const g = H.guessSongKey(hsecs(), s.key); if (!g || g === s.key) return;
+  writeSong('key', g, 0, false); paintKey(); renderSide(); if (S.nums) renderSong(true); else analyze();
+  toast('Tono: ' + T.keyLabel(g) + ' (según los acordes)');
+}
+function keyLater() { clearTimeout(keyT); keyT = setTimeout(autoKey, 700); }
 function sheetHTML(s) {
   const part = S.tab !== 'General';
-  const keyOpts = T.KEYS.map((k) => `<option value="${k}"${k === s.key ? ' selected' : ''}>${k} · ${esc(T.keyLabel(k))}</option>`).join('');
   const head = part
     ? `<div class="hd"><div><div class="ttl">${esc(s.title)}</div><div class="pt">Parte de ${esc(S.tab)}</div></div><span class="mut">${esc(s.version)}</span>
        <div class="meta"><span>♩ = ${esc(s.tempo)}</span><span>${esc(s.meter)}</span><span>${esc(s.key)}</span><span>${esc(s.feel)}</span></div></div>`
     : `<div class="hd"><input id="t" value="${esc(s.title)}" aria-label="Título" placeholder="Título"><input id="ver" value="${esc(s.version)}" aria-label="Versión" placeholder="v1">
     <div class="meta"><label>Tempo ♩ = <input id="tempo" inputmode="numeric" value="${esc(s.tempo)}"></label><label>Compás <input id="meter" value="${esc(s.meter)}"></label>
-    <label>Tono <select id="key">${keyOpts}</select></label><label>Feel <input id="feel" value="${esc(s.feel)}"></label></div></div>`;
+    <label>Tono <select id="key" data-sig="${esc(keySig(s))}">${keyOptsHTML(s)}</select></label><label>Feel <input id="feel" value="${esc(s.feel)}"></label></div></div>`;
   return `${head}<div id="forma"></div>${part && riffKind() ? '<div class="box rf rflist" id="riffs"></div>' : ''}<div id="secs">${S.secs.map((x, i) => (part ? secPartHTML : secHTML)(s, x, i, i === S.secs.length - 1)).join('')}</div>
     ${part ? '' : '<button class="add" type="button" data-a="addsec">+ Agregar sección</button>'}`;
 }
@@ -748,6 +767,7 @@ async function secOp(a, id, btn) {
     } catch (e) { failed(e); }
   }
   else if (a === 'sdel') { if (!btn.dataset.sure) { btn.dataset.sure = 1; btn.textContent = '¿Seguro?'; setTimeout(() => { if (btn.isConnected) { delete btn.dataset.sure; btn.textContent = 'Borrar'; } }, 3000); return; } S.store.deleteSection(S.bandId, S.songId, x.id).catch(failed); }
+  keyLater();
 }
 function bindSong() {
   const s = song(), part = S.tab !== 'General';
@@ -767,7 +787,10 @@ function bindSong() {
     if (t.classList.contains('ch')) { if (S.nums) return; writeSec(t.dataset.s, 'chords.' + t.dataset.b, t.value); anLater(); return; }
     if (se && t.dataset.f) { if (t.dataset.f === 'repeat') { const x = secById(se.dataset.s); x.repeat = +t.value; S.store.updateSection(S.bandId, S.songId, x.id, { repeat: x.repeat }).catch(failed); renderSong(false); return; }
       writeSec(se.dataset.s, t.dataset.f, t.value); if (t.dataset.f === 'name') forma(); if (t.dataset.f === 'meter' || t.dataset.f === 'group') anLater(); return; }
-    if (t.id === 'key') { writeSong('key', t.value, 0); renderSide(); if (S.nums) renderSong(false); else analyze(); return; }
+    if (t.id === 'key') {
+      if (t.value === 'auto') { writeSong('keyAuto', true, 0, false); const g = H.guessSongKey(hsecs(), song().key); if (g && g !== song().key) writeSong('key', g, 0); }
+      else { if (song().keyAuto) writeSong('keyAuto', false, 0, false); writeSong('key', t.value, 0); }
+      paintKey(); renderSide(); if (S.nums) renderSong(false); else analyze(); return; }
     if (map[t.id]) { writeSong(map[t.id], t.value); if (t.id === 'meter') anLater(); }
   });
   sheet.addEventListener('change', (e) => { const t = e.target; if (!t.dataset.rf) return; const se = t.closest('.sec'), x = secById(se.dataset.s); if (!x) return;

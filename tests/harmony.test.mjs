@@ -238,4 +238,49 @@ t('revisión: los acordes sugeridos no usan Cb, Fb, E# ni B# como raíz, igual q
   }
 });
 
+// ---------- tono de la canción a partir de sus acordes ----------
+const song1 = (...bars) => [{ id: 's1', name: 'A', bars: bars.map((text, i) => ({ id: 'b' + i, text })) }];
+const gsk = (bars, cur) => H.guessSongKey(song1(...bars), cur);
+t('tono de la canción: sin acordes no hay nada que proponer', () => {
+  assert.equal(gsk([], 'C'), null);
+  assert.equal(gsk(['', 'N.C.', '%'], 'C'), null);
+  assert.equal(H.guessSongKey(null, 'C'), null);
+});
+t('tono de la canción: C G Am F es Do mayor y G D Em C es Sol mayor', () => {
+  assert.equal(gsk(['C', 'G', 'Am', 'F'], 'D'), 'C');
+  assert.equal(gsk(['G', 'D', 'Em', 'C'], 'C'), 'G');
+});
+t('tono de la canción: los mismos acordes que empiezan en el menor son el tono menor', () => {
+  assert.equal(gsk(['Am', 'F', 'C', 'G'], 'C'), 'Am');
+  assert.equal(gsk(['Em', 'C', 'G', 'D'], 'C'), 'Em');
+});
+t('tono de la canción: el V mayor del tono menor lo confirma', () => {
+  assert.equal(gsk(['Dm', 'Am', 'E7', 'Am'], 'C'), 'Am');
+});
+t('tono de la canción: un blues de A7, D7 y E7 es La mayor', () => {
+  assert.equal(gsk(['A7', 'A7', 'A7', 'A7', 'D7', 'D7', 'A7', 'A7', 'E7', 'D7', 'A7', 'E7'], 'C'), 'A');
+});
+t('tono de la canción: un acorde prestado o de paso no lo cambia', () => {
+  assert.equal(gsk(['C', 'Bb', 'F', 'C'], 'G'), 'C');
+  assert.equal(gsk(['C', 'A7', 'Dm', 'G7', 'C'], 'G'), 'C');
+});
+t('tono de la canción: el % cuenta como el compás que repite y los bajos no estorban', () => {
+  assert.equal(gsk(['D', '%', '%', 'A/C#', 'Bm', 'G', 'D'], 'C'), 'D');
+});
+t('tono de la canción: si el tono actual explica igual de bien los acordes, se queda', () => {
+  assert.equal(gsk(['F', 'G'], 'C'), 'C');
+  assert.equal(gsk(['F', 'G'], 'Am'), 'Am');
+});
+t('tono de la canción: el nombre sale de la lista de tonos y respeta el que ya está', () => {
+  assert.equal(gsk(['F#', 'B', 'C#', 'F#'], 'C'), 'F#');
+  assert.equal(gsk(['Db', 'Gb', 'Ab', 'Db'], 'C'), 'Db');
+  assert.equal(gsk(['Ebm', 'Abm', 'Bb7', 'Ebm'], 'C'), 'Ebm');
+  for (const k of T.KEYS) { const p = T.parseKey(k), tri = p.min ? 'm' : '';
+    const g = gsk([p.root + tri, T.nm(p.t + 5, k) + tri, T.nm(p.t + 7, k) + '7', p.root + tri], 'C');
+    assert.equal(g, k, k); }
+});
+t('tono de la canción: un símbolo que no es acorde no rompe nada', () => {
+  assert.equal(gsk(['C', 'xyz', 'G', '<img>', 'C'], 'D'), 'C');
+});
+
 console.log(n + ' pruebas de armonía pasaron');
