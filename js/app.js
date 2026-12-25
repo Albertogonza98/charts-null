@@ -252,7 +252,7 @@ function failed(e) { console.warn(e); toast('No se pudo guardar: revisa tu conex
 function pushUndo(e) { const last = undoStack[undoStack.length - 1]; if (last && last.t === e.t && last.secId === e.secId && last.field === e.field && Date.now() - last.at < 1200) { last.at = Date.now(); return; } e.at = Date.now(); undoStack.push(e); if (undoStack.length > 100) undoStack.shift(); }
 function undo() {
   const e = undoStack.pop(); if (!e) return toast('Nada que deshacer');
-  if (e.t === 'sec') writeSec(e.secId, e.field, e.before ?? '', 0, false); else if (e.t === 'part') writePart(e.secId, e.field, e.before ?? '', 0, false, e.inst); else writeSong(e.field, e.before ?? '', 0, false);
+  if (e.t === 'sec') writeSec(e.secId, e.field, e.before ?? '', 0, false); else if (e.t === 'part') writePart(e.secId, e.field, e.before ?? '', 0, false, e.inst); else { writeSong(e.field, e.before ?? '', 0, false); if ('auto' in e) writeSong('keyAuto', e.auto, 0, false); }
   renderSong(true);
 }
 
@@ -406,7 +406,7 @@ function openSong(id) {
   }
   renderSong(false);
 }
-function closeSong() { if (!S.songId) return; clearTimeout(keyT); closeRiffEditor(); stopRiff(); flushAll(); U.secs && U.secs(); U.pres && U.pres(); U.parts && U.parts(); U.riffs && U.riffs(); U.secs = U.pres = U.parts = U.riffs = null; S.songId = null; S.secs = []; S.pres = []; S.parts = []; S.riffs = []; rfPlay = rfMore = null; }
+function closeSong() { if (!S.songId) return; if (keyT) { clearTimeout(keyT); autoKey(true); } closeRiffEditor(); stopRiff(); flushAll(); U.secs && U.secs(); U.pres && U.pres(); U.parts && U.parts(); U.riffs && U.riffs(); U.secs = U.pres = U.parts = U.riffs = null; S.songId = null; S.secs = []; S.pres = []; S.parts = []; S.riffs = []; rfPlay = rfMore = null; }
 const sigOf = (secs) => secs.map((s) => [s.id, s.order, (s.barIds || []).join(','), s.repeat, s.repFrom || '', s.repTo || ''].join(':')).join('|');
 function onSecs(list) {
   list.sort((a, b) => (a.order || 0) - (b.order || 0));
@@ -451,10 +451,16 @@ function keyOptsHTML(s) {
 function paintKey() { const el = $('key'), s = song(); if (!el || !s) return; el.innerHTML = keyOptsHTML(s); el.dataset.sig = keySig(s); }
 // Después de cambiar acordes, el tono sigue a lo que está escrito. Solo lo escribe quien hizo el cambio, no quien lo recibe.
 let keyT = 0;
-function autoKey() {
-  const s = song(); if (!s || !s.keyAuto || S.view !== 'song') return;
+// quiet: solo escribe el tono, sin repintar (al cerrar la canción con un cambio de acordes todavía en espera).
+function autoKey(quiet) {
+  keyT = 0;
+  const s = song(); if (!s || !s.keyAuto) return;
   const g = H.guessSongKey(hsecs(), s.key); if (!g || g === s.key) return;
-  writeSong('key', g, 0, false); paintKey(); renderSide(); if (S.nums) renderSong(true); else analyze();
+  writeSong('key', g, 0, false);
+  if (quiet === true || S.view !== 'song') return;
+  // Si el selector está abierto no se le cambian las opciones debajo del dedo: se repinta al soltarlo.
+  const ke = $('key'); if (ke && document.activeElement === ke) ke.dataset.sig = ''; else paintKey();
+  renderSide(); if (S.nums) renderSong(true); else analyze();
   toast('Tono: ' + T.keyLabel(g) + ' (según los acordes)');
 }
 function keyLater() { clearTimeout(keyT); keyT = setTimeout(autoKey, 700); }
@@ -818,8 +824,11 @@ function bindSong() {
     if (se && t.dataset.f) { if (t.dataset.f === 'repeat') { const x = secById(se.dataset.s); x.repeat = +t.value; S.store.updateSection(S.bandId, S.songId, x.id, { repeat: x.repeat }).catch(failed); renderSong(false); return; }
       writeSec(se.dataset.s, t.dataset.f, t.value); if (t.dataset.f === 'name') forma(); if (t.dataset.f === 'meter' || t.dataset.f === 'group') anLater(); return; }
     if (t.id === 'key') {
-      if (t.value === 'auto') { writeSong('keyAuto', true, 0, false); const g = H.guessSongKey(hsecs(), song().key); if (g && g !== song().key) writeSong('key', g, 0); }
-      else { if (song().keyAuto) writeSong('keyAuto', false, 0, false); writeSong('key', t.value, 0); }
+      // Un solo paso de deshacer regresa las dos cosas: el tono y si era automático.
+      const s0 = song(), was = !!s0.keyAuto, auto = t.value === 'auto', nk = auto ? H.guessSongKey(hsecs(), s0.key) || s0.key : t.value;
+      pushUndo({ t: 'song', field: 'key', before: s0.key, auto: was });
+      if (auto !== was) writeSong('keyAuto', auto, 0, false);
+      if (nk !== s0.key) writeSong('key', nk, 0, false);
       paintKey(); renderSide(); if (S.nums) renderSong(false); else analyze(); return; }
     if (map[t.id]) { writeSong(map[t.id], t.value); if (t.id === 'meter') anLater(); }
   });
@@ -836,6 +845,7 @@ function bindSong() {
   sheet.addEventListener('keydown', (e) => { const t = e.target; if (!(t.classList.contains('ch') || t.classList.contains('pn')) || e.key !== 'Enter') return; e.preventDefault(); const all = [...app.querySelectorAll('.ch,.pn')], k = all.indexOf(t); if (all[k + 1]) all[k + 1].focus(); });
   const okBar = (v) => { const [sid, bid] = v.split('|'); writePart(sid, 'review.' + bid, { __del: 1 }, 0, false); const el = app.querySelector(`.pn[data-s="${sid}"][data-b="${bid}"]`); if (el) el.parentNode.classList.remove('rv'); paintPartSide(); };
   sheet.addEventListener('click', riffClick); sheet.addEventListener('keydown', riffKey);
+  sheet.addEventListener('focusout', (e) => { if (e.target.id === 'key') paintKey(); }); // por si el tono cambió solo mientras el selector estaba abierto
   sheet.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a;
     if (b.dataset.ok) return okBar(b.dataset.ok);
     if (a === 'addsec') { const o = (S.secs[S.secs.length - 1]?.order || 0) + 1000; S.store.addSection(S.bandId, S.songId, secData(o, 'Sección', 4)).catch(failed); return; }
