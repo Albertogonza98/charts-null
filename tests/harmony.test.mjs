@@ -162,4 +162,31 @@ t('entradas raras', () => {
   assert.deepEqual(syms({ key: '', active: 'G/B', chart: ['C'] }).slice(0, 2), ['C', 'Am']);   // tono vacío es C; el bajo no cambia la función
 });
 
+const bm = (o) => H.bassMoves({ next: null, ...o });
+t('inversiones', () => {
+  assert.deepEqual(bm({ key: 'C', active: 'G7' }), [
+    { sym: 'G7/B', why: 'bajo en la tercera', put: 'replace' }, { sym: 'G7/D', why: 'bajo en la quinta', put: 'replace' }, { sym: 'G7/F', why: 'bajo en la séptima', put: 'replace' }]);
+  assert.deepEqual(bm({ key: 'C', active: 'Fm' }).map((x) => x.sym), ['Fm/Ab', 'Fm/C']);
+  assert.deepEqual(bm({ key: 'C', active: 'C5' }), []); assert.deepEqual(bm({ key: 'C', active: 'G/B' }), []);
+  assert.deepEqual(bm({ key: 'C', active: 'xyz' }), []);
+});
+t('bajos de paso hacia el acorde que sigue', () => {
+  const r = bm({ key: 'C', active: 'C', next: 'Am' });
+  assert.deepEqual(r.map((x) => x.sym), ['C/E', 'C/G', 'G/B', 'C/B']);
+  assert.deepEqual(r[2], { sym: 'G/B', why: 'de paso hacia Am (bajo C - B - A)', put: 'append' });
+  assert.deepEqual(r[3], { sym: 'C/B', why: 'bajo que baja', put: 'append' });
+  assert.ok(bm({ key: 'C', active: 'C', next: 'F' }).some((x) => x.sym === 'C/E'));
+  assert.deepEqual(bm({ key: 'Am', active: 'Am', next: 'F' }).map((x) => x.sym), ['Am/C', 'Am/E', 'Em/G', 'Am/G']);
+});
+t('blues: sin acordes disminuidos y sin el bajo que choca con la séptima', () => {
+  const r = bm({ key: 'E', active: 'A7', next: 'E9' });
+  assert.deepEqual(r.map((x) => x.sym), ['A7/C#', 'A7/E', 'A7/G', 'E9/G#']);
+  assert.equal(r[3].why, 'de paso hacia E9 (bajo A - G# - E)');
+  assert.ok(r.every((x) => !/dim/.test(x.sym)));
+});
+t('sin acorde siguiente, o con el mismo bajo, solo inversiones', () => {
+  assert.equal(bm({ key: 'C', active: 'C', next: 'C7' }).length, 2);
+  assert.equal(bm({ key: '', active: 'C' }).length, 2);
+});
+
 console.log(n + ' pruebas de armonía pasaron');

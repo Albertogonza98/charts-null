@@ -160,3 +160,39 @@ export function nextChords({ key, active, next, chart, sev }) {
   if (!p.min && (cls === 'D' || cls === 'T' || cls === 'S')) for (const [tiv, ty] of [[10, 'maj'], [5, 'min'], [8, 'maj']]) add(tiv, ty, 'préstamo del modo menor');
   return rows;
 }
+
+// ---------- bajos ----------
+// Bajos que se pueden mover bajo el acorde activo: sus inversiones ('replace' cambia el acorde por esa versión)
+// y acordes de paso hacia el que sigue ('append' va después del activo, en el mismo compás).
+export function bassMoves({ key, active, next }) {
+  const c = chord(String(active || '')); if (!c) return [];
+  const ct = chordTones(active), p = parseKey(key), rows = [], base = c.r + c.q;
+  const push = (sym, why, put) => { if (!rows.some((r) => r.sym === sym)) rows.push({ sym, why, put }); };
+  if (!c.b && c.q !== '5') {
+    const third = ct.ivs.includes(4) ? 4 : ct.labels.includes('b3') ? 3 : null;
+    const fi = ct.labels.findIndex((l) => l === '5' || l === 'b5' || l === '#5'), fifth = fi >= 0 ? ct.ivs[fi] : null;
+    const sev = ct.ivs.includes(10) ? 10 : ct.ivs.includes(11) ? 11 : qtype(c.q) === 'dim' && /7/.test(c.q) ? 9 : null;
+    if (third != null) push(base + '/' + spell(c.r, third, 2, key), 'bajo en la tercera', 'replace');
+    if (fifth != null) push(base + '/' + spell(c.r, fifth, 4, key), 'bajo en la quinta', 'replace');
+    if (sev != null) push(base + '/' + spell(c.r, sev, 6, key), 'bajo en la séptima', 'replace');
+  }
+  const nc = chord(String(next || '')); if (!nc) return rows;
+  const nt = chordTones(next), bA = pcOf(c.b || c.r), bN = pcOf(nc.b || nc.r); if (bA === bN) return rows;
+  const scale = p.min ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11], inScale = (pc) => scale.includes((pc - p.t + 12) % 12);
+  const nameOf = (pc) => degName(key, pc - p.t), up = (bN - bA + 12) % 12 <= 6, dir = up ? 1 : 11, between = [];
+  for (let x = (bA + dir) % 12; x !== bN; x = (x + dir) % 12) if (inScale(x)) between.push(x);
+  if (between.length === 1 || between.length === 2) for (const x of between) {
+    const why = `de paso hacia ${next} (bajo ${c.b || c.r} - ${nameOf(x)} - ${nc.b || nc.r})`, i = nt.pcs.indexOf(x);
+    if (i >= 0 && ['3', 'b3', '5', 'b5', '#5', '7', 'b7'].includes(nt.labels[i])) { push(nc.r + nc.q + '/' + nameOf(x), why, 'append'); continue; }
+    // Si no, la triada del tono que tiene esa nota como tercera (G/B entre C y Am). Nunca una disminuida.
+    const d = DIA[p.min ? 'min' : 'maj'].find((z) => !z[3] && ((z[1] === 'maj' && (p.t + z[0] + 4) % 12 === x) || (z[1] === 'min' && (p.t + z[0] + 3) % 12 === x)));
+    if (d) push(degName(key, d[0]) + TRI[d[1]] + '/' + nameOf(x), why, 'append');
+  }
+  // Bajo que baja por grado bajo el mismo acorde (Am - Am/G - F). Con séptima no: esa nota ya es una inversión o choca con ella.
+  const fall = (pcOf(c.r) - bN + 12) % 12;
+  if (!up && fall >= 3 && fall <= 5 && !ct.ivs.includes(10) && !ct.ivs.includes(11)) {
+    let x = (pcOf(c.r) + 11) % 12; while (!inScale(x)) x = (x + 11) % 12;
+    push(base + '/' + nameOf(x), 'bajo que baja', 'append');
+  }
+  return rows;
+}
