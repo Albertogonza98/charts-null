@@ -95,6 +95,8 @@ function flushRiffs() { for (const [k, q] of pendingRiffs) { clearTimeout(q.time
 function onRiffs(list) {
   for (const r of list) for (const q of pendingRiffs.values()) if (q.id === r.id) { if (q.value && q.value.__del) delete r[q.field]; else r[q.field] = q.value; }
   S.riffs = list;
+  // Lo pendiente de un riff que ya no existe se descarta: mandarlo solo daría un error de guardado.
+  for (const [k, q] of pendingRiffs) if (!list.some((r) => r.id === q.id)) { clearTimeout(q.timer); pendingRiffs.delete(k); }
   // El editor trabaja sobre su copia: lo que llegue no la pisa (gana el último que guarda). Si el riff ya no existe, se cierra.
   const open = riffEditorOpen();
   if (open && !list.some((r) => r.id === open)) { closeRiffEditor(); toast('Alguien borró este riff'); }
@@ -751,7 +753,7 @@ function bindSong() {
   const s = song(), part = S.tab !== 'General';
   $('undo').onclick = undo; $('tdn').onclick = () => transpose(-1); $('tup').onclick = () => transpose(1);
   $('nums').onclick = () => { S.nums = !S.nums; setNums(S.nums); renderSong(false); toast(S.nums ? 'Vista de números' : 'Vista de acordes'); };
-  app.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { flushAll(); S.tab = b.dataset.tab; S.act = { s: null, b: null }; renderSong(false); }));
+  app.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { closeRiffEditor(); stopRiff(); flushAll(); S.tab = b.dataset.tab; S.act = { s: null, b: null }; renderSong(false); }));
   const chart = () => (part ? legacyPart(S.tab) : legacy());
   $('copy').onclick = () => { const txt = toText(chart()); const show = () => { $('ovh').textContent = 'Copia el texto del chart'; $('ovt').value = txt; $('ovt').readOnly = true; $('ovgo').hidden = true; $('ov').hidden = false; $('ovt').select(); }; try { navigator.clipboard.writeText(txt).then(() => toast('Texto copiado'), show); } catch (e) { show(); } };
   $('pdf').onclick = () => { if (!window.jspdf) return toast('No cargó el generador de PDF; revisa tu conexión'); try { const c = chart(), blob = makePdf(c); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = (c.title || 'chart').replace(/[\\/:*?"<>|]+/g, '').trim() + '.pdf'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); } catch (e) { console.warn(e); toast('No se pudo armar el PDF'); } };
