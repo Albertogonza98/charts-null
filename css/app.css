@@ -263,6 +263,7 @@ body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador
 .rf .c{all:unset;box-sizing:border-box;height:30px;display:flex;align-items:center;justify-content:center;cursor:pointer;
   font:700 15px Archivo,sans-serif;color:var(--ink);user-select:none;-webkit-user-select:none;
   background:linear-gradient(var(--mut),var(--mut)) center/100% 1px no-repeat}
+@media (pointer:coarse){.rfed .c{height:38px}} /* con el dedo, las casillas del editor son más altas */
 .rf .c.q{border-left:1px solid var(--soft)}
 .rf .c.has span{background:var(--paper);padding:0 3px;border-radius:3px;line-height:1.2}
 .rf .c.cur{outline:2px solid var(--red);outline-offset:-2px;border-radius:4px}

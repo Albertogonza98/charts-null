@@ -13,6 +13,7 @@ There is no build and no linter. The files in the repo are what gets served. Tes
 - Tests: `cd tests && npm install`, then `npm test` (all suites), or one at a time:
   - `npm run test:paths`: pure Node, covers the dotted-path helpers and `cleanSec` in `js/store.js`.
   - `npm run test:harmony`: pure Node, covers `roman()`, `chordTones()` and everything in `js/harmony.js`. Each case pins concrete chords; add a case there before changing a harmony rule.
+  - `npm run test:riff`: pure Node, covers everything in `js/riff.js` (cleaning a stored riff, the analysis of a recorded take, moving and pasting columns, the second voice). Add a case there before changing how a take is turned into notes.
   - `npm run test:rules`: runs `rules.test.mjs` against `../firestore.rules` in the Firestore emulator (needs Java 25 or newer, the minimum for the pinned `firebase-tools` 16.0.1, which is fetched through `npx`). Each case states ALLOW or DENY; add a case there before changing a rule.
 
 - Run locally: `python3 -m http.server 8765 --bind 127.0.0.1`, then open `http://127.0.0.1:8765/?prueba`.
@@ -34,12 +35,14 @@ There is no build and no linter. The files in the repo are what gets served. Tes
 
 ### Modules
 
-- `js/app.js`: all screens, routing, editing, write queue, undo. The only module that touches the DOM apart from `makePdf`.
+- `js/app.js`: all screens, routing, editing, write queue, undo. The only module that touches the DOM apart from `makePdf` and `js/riffed.js`.
 - `js/store.js`: data layer. `makeStore(cfg)` returns one of two implementations with the same method set: `fireStore` (Firestore + Auth) or `localStore` (one localStorage blob keyed by document path). Any method added or changed must be done in both.
 - `js/theory.js`: bar tokenizer and harmony (roman numerals, Nashville numbers, diatonic palette, transposition). Ported from an earlier app, written in a dense minified-like style.
 - `js/export.js`: `toText` / `parseText` (plain-text chart, round-trips for import) and `makePdf` (jsPDF, loaded as the global `window.jspdf` from a script tag in `index.html`).
 - `js/instruments.js`: fretboard and piano SVG builders, chord tones from a symbol, chord naming from picked notes. Pure functions returning strings.
 - `js/harmony.js`: harmony analysis shown in the side panel. Pure functions: note spelling by degree, scales for a chord, the song in order (`songHarmony`, `activeOf`), what can follow (`nextChords`), moving basses (`bassMoves`), and the plain-language wording (`degWords`, `plainFn`, `plainWhy`). It imports `theory.js` and `instruments.js`; neither may import it back.
+- `js/riff.js`: riff logic, pure. `cleanRiff` (run on every riff read in both stores), the two encodings of a riff (`steps` as written, `notes` placed in time; in memory `cells['<pos>,<string>'] = fret`), `analyzeTake` (tap times to positions), column moves and paste, and the second voice (`harmCells`). It imports `theory.js` only; `store.js` imports it.
+- `js/riffed.js`: the riff editor and riff playback. It owns its own overlay (`#riffed`, appended to `body`), its own undo stack and its own document listeners, all removed on close. It never calls the store: `app.js` passes `save(field, value)`, which is `writeRiff`.
 - `js/sound.js`: WebAudio synthesis (Karplus-Strong pluck, additive piano), no audio files.
 
 ### Data model (Firestore paths; localStore mirrors them as keys)
@@ -48,6 +51,7 @@ There is no build and no linter. The files in the repo are what gets served. Tes
 - `bands/{bandId}/songs/{songId}`: `title`, `version`, `tempo`, `meter`, `key`, `feel`, `updatedBy`, `updatedAt`.
 - `.../songs/{songId}/sections/{secId}`: `order` (sparse number, new ones use midpoints), `name`, `repeat`, `repFrom`, `repTo`, `meter`, `group`, `nav`, `notes`, `barIds[]`, `chords{barId: text}`.
 - `.../songs/{songId}/parts/{instSlug_secId}`: `inst`, `sec`, `bars{barId: text}`, `review{barId: true}`, `notes`, `tab`. The doc id comes from `partId()` in `app.js`.
+- `.../songs/{songId}/riffs/{riffId}`: `inst`, `name`, `order`, `tuning[]` (low string first), `bars`, `div` (8 or 16 cells per bar), `steps[]` (maps `{stringIndex: fret}`, `{}` is a gap), `notes[]` (`{p, s, f}`: position in sixteenths, string index, fret), `harm{iv, root, scale}` (absent when the second voice is off), `updatedBy`, `updatedAt`. A bar of a part names a riff by writing its name in the bar text; there is no id link.
 - `.../songs/{songId}/presence/{uid}`, and top-level `invites/{code}`: `bandId`, `bandName`, `createdBy`, `gen`.
 
 Bars have stable ids. A section stores order in `barIds` and content in `chords`. Instrument parts key their per-bar notes by the same bar id, which is what lets a part follow its bar when the General chart is reordered. Consequences implemented in `app.js`: a chord change calls `markReview` to flag parts with text in that bar; part notes whose bar or section no longer exists show up through `orphans()` in the "Sin compas" tray.
@@ -60,7 +64,8 @@ Store updates take flat objects with dotted field paths (`'chords.<barId>'`, `'m
 
 - One global state object `S`, snapshot unsubscribers in `U`. Views are rebuilt with `innerHTML` (`shell()`, `renderSong()`), then handlers are attached in `bindSong()` / `bindHelper()` by event delegation on `#sheet`, `#side`, `#ihelp`.
 - Remote snapshots do not always re-render. `onSecs` compares `sigOf(secs)` (ids, order, barIds, repeat range) with `renderedSig`: a structural change triggers `renderSong(true)` (which restores focus and caret), otherwise only input values that are not focused are patched in place. `onParts` and `onSongs` follow the same patch-in-place approach.
-- Writes are optimistic and debounced (450 ms) through `writeSec`, `writeSong`, `writePart`. Queued values live in `pending` / `pendingParts` and are re-applied on top of incoming snapshots so remote echoes do not overwrite what the user is typing. They are flushed on blur, tab switch, `pagehide`, `visibilitychange` and before reload. New edit paths should go through these functions, not call the store directly, or they skip undo, the pending overlay and `markReview`.
+- Writes are optimistic and debounced (450 ms) through `writeSec`, `writeSong`, `writePart`, `writeRiff`. Queued values live in `pending` / `pendingParts` / `pendingRiffs` and are re-applied on top of incoming snapshots so remote echoes do not overwrite what the user is typing. They are flushed on blur, tab switch, `pagehide`, `visibilitychange` and before reload. New edit paths should go through these functions, not call the store directly, or they skip undo, the pending overlay and `markReview`.
+- Riffs follow the same rules with two differences: `writeRiff` sends one whole field of the riff per call (the editor saves `steps`, `notes`, `bars`, `div`, `tuning`, `harm`), and riff edits do not enter the sheet's undo stack (the editor has its own). The open editor works on its own copy, so a remote snapshot does not change what is on screen and the last save wins; if the riff is deleted remotely the editor closes and its pending writes are dropped. `closeSong()` and a tab switch close the editor and stop playback.
 - Routing: hash for views (`#canciones`, `#banda`, `#c/<songId>`), query string for `?unirse=<inviteCode>` and `?prueba`.
 - The `S.tab` value is either `'General'` or an instrument name from `band.instruments`. `kindOf(inst)` in `instruments.js` regex-matches the name to decide whether the fretboard or piano helper appears.
 
