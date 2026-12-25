@@ -136,7 +136,7 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   </div>
   <button type="button" id="re-tapz" class="tapz"></button>
 
-  <h3>3. Así quedó <small>se puede corregir a mano</small></h3>
+  <h3>3. Resultado <small>el riff ya con su ritmo; se puede corregir a mano</small></h3>
   <div class="ctl">
     <button type="button" class="pri" id="re-play">▶ Oír el resultado</button>
     <button type="button" id="re-ptake">▶ Oír mi toma tal cual</button>
@@ -149,6 +149,7 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
     <button type="button" id="re-shl" aria-label="Mover todo una casilla antes">◀ antes</button>
     <button type="button" id="re-shr" aria-label="Mover todo una casilla después">después ▶</button>
     <button type="button" id="re-sh0">Poner la primera nota en el 1</button>
+    <button type="button" id="re-reset">Borrar el ritmo</button>
   </div>
   <div class="ctl">
     <button type="button" id="re-cpt">Copiar tiempo o tramo</button>
@@ -741,6 +742,14 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
     const d = +e.target.value;
     if (d === 8 && Object.keys(R.cells).some((k) => +k.split(',')[0] % 2)) { e.target.value = 16; return say('Hay notas en semicorcheas; bórralas antes de pasar a 8 casillas.'); }
     R.div = d === 16 ? 16 : 8; sel = null; done(); render();
+  };
+  // Deja el resultado vacío para grabar de nuevo. Las pisadas y las otras posiciones se quedan; la toma se olvida,
+  // para que corregir una pisada no la vuelva a aplicar.
+  $('reset').onclick = () => {
+    if (rec) return;
+    if (!Object.keys(R.cells).length) return say('Todavía no hay ritmo que borrar.');
+    stop(); R.cells = {}; R.take = null; R.passes = null; R.log = null; sel = null; cur.g = 's'; cur.p = 0; done(); controls(); render();
+    say('Se borró el ritmo. Las pisadas siguen en el paso 1: graba otra vez en el paso 2. "Deshacer" lo regresa.');
   };
   $('clear').onclick = () => { if (rec) return; stop(); R.cells = {}; R.steps = []; R.alts = []; R.hand = 0; R.log = null; R.take = null; R.passes = null; sel = null; cur.g = 's'; cur.p = 0; done(); controls(); render(); };
 
