@@ -118,4 +118,48 @@ t('la armonía dicha en palabras', () => {
   assert.equal(H.plainFn('Fuera del tono'), 'no es del tono: color de paso'); assert.equal(H.plainFn('sin acorde'), 'sin acorde');
 });
 
+const nx = (o) => H.nextChords({ next: null, chart: [], sev: false, ...o });
+const syms = (o) => nx(o).map((x) => x.sym);
+
+t('qué puede seguir en tono mayor', () => {
+  const r = nx({ key: 'C', active: 'C', chart: ['C'] });
+  assert.deepEqual(r.map((x) => x.sym), ['F', 'Dm', 'G7', 'Bb', 'Fm', 'Ab']);   // Bb, no A#
+  assert.deepEqual(r.map((x) => x.rom), ['IV', 'ii', 'V7', 'bVII', 'iv', 'bVI']);
+  assert.deepEqual(r.map((x) => x.why), ['subdominante', 'subdominante', 'dominante', 'préstamo del modo menor', 'préstamo del modo menor', 'préstamo del modo menor']);
+  assert.ok(r.every((x) => x.put === 'next'));
+  assert.deepEqual(syms({ key: 'C', active: 'F', chart: ['C', 'F'] }), ['G7', 'C', 'Bb', 'Fm', 'Ab']);
+  assert.deepEqual(nx({ key: 'C', active: 'G7', chart: ['C', 'G7'] }).slice(0, 2).map((x) => x.sym + ': ' + x.why), ['C: resuelve a la tónica', 'Am: resolución rota']);
+});
+t('una dominante secundaria solo va a su destino', () => {
+  assert.deepEqual(syms({ key: 'C', active: 'A7' }), ['Dm']);
+});
+t('tono menor: la dominante es el V mayor', () => {
+  assert.deepEqual(syms({ key: 'Am', active: 'E7' }), ['Am', 'F']);
+  assert.deepEqual(syms({ key: 'Am', active: 'Am', chart: ['Am'] }), ['Dm', 'F', 'E7']);
+  assert.deepEqual(syms({ key: 'Am', active: 'G' }), ['C', 'Am']);
+});
+t('blues: reusa los acordes del chart y no inventa maj7 ni menores diatónicos', () => {
+  const r = syms({ key: 'E', active: 'A7', next: 'E9', chart: ['E7#9', 'A7', 'E9'] });
+  assert.deepEqual(r, ['B7', 'E9', 'D', 'Am', 'C']);
+  assert.ok(!r.includes('Amaj7') && !r.includes('Dm'));
+  assert.deepEqual(syms({ key: 'E', active: 'E7#9', next: 'E7#9', chart: ['E7#9', 'A7', 'E9'] }).slice(0, 3), ['A7', 'F#m', 'B7']);
+});
+t('acordes fuera del tono', () => {
+  assert.deepEqual(syms({ key: 'C', active: 'Db7' }), ['C']);
+  assert.deepEqual(syms({ key: 'C', active: 'Bb7' }), ['Am', 'C']);
+});
+t('dominante secundaria hacia el acorde que sigue', () => {
+  const r = nx({ key: 'C', active: 'C', next: 'Am', chart: ['C', 'Am'] });
+  assert.deepEqual(r.map((x) => x.sym), ['F', 'Dm', 'G7', 'E7', 'Bb', 'Fm']);
+  assert.deepEqual(r[3], { sym: 'E7', rom: 'III7', why: 'dominante secundaria hacia vi', put: 'append' });
+  assert.ok(!syms({ key: 'C', active: 'A7', next: 'Dm', chart: ['A7', 'Dm'] }).includes('A7'));
+});
+t('con séptimas', () => {
+  assert.deepEqual(syms({ key: 'C', active: 'C', chart: ['C'], sev: true }), ['Fmaj7', 'Dm7', 'G7', 'Bbmaj7', 'Fm7', 'Abmaj7']);
+});
+t('entradas raras', () => {
+  assert.deepEqual(syms({ key: 'C', active: 'N.C.' }), []); assert.deepEqual(syms({ key: 'C', active: null }), []);
+  assert.deepEqual(syms({ key: '', active: 'G/B', chart: ['C'] }).slice(0, 2), ['C', 'Am']);   // tono vacío es C; el bajo no cambia la función
+});
+
 console.log(n + ' pruebas de armonía pasaron');

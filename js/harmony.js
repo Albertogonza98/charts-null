@@ -111,3 +111,52 @@ export function plainFn(fn, target) {
   if (f === 'Fuera del tono') return 'no es del tono: color de paso';
   return f;
 }
+
+// ---------- qué puede seguir ----------
+const TRI = { maj: '', min: 'm', dim: 'dim', aug: 'aug' };
+// Acordes que pueden venir después del acorde activo, con su razón. put: 'next' va en el compás siguiente;
+// 'append' va en el mismo compás, después del activo (la dominante que empuja hacia el acorde que ya sigue).
+export function nextChords({ key, active, next, chart, sev }) {
+  const c = chord(String(active || '')); if (!c) return [];
+  const p = parseKey(key), set = DIA[p.min ? 'min' : 'maj'], tonic = p.min ? 'min' : 'maj';
+  const iv = (pcOf(c.r) - p.t + 12) % 12, tr = triad(c.q), dom = isDom(chordTones(active));
+  const nc = chord(String(next || '')), list = (chart || []).map((s) => chord(String(s || ''))).filter(Boolean);
+  const blues = dom && !p.min && [0, 5, 7].includes(iv), pal7 = sev ? palette(p.root + (p.min ? 'm' : ''), true) : null;
+  const rows = [], seen = new Set([iv + tr]);
+  // Cómo se escribe el acorde sugerido: como ya está en el chart, si está; si no, según el contexto.
+  const dress = (tiv, ty, role) => {
+    const name = degName(key, tiv), pc = (p.t + tiv) % 12, same = (x) => pcOf(x.r) === pc && triad(x.q) === ty;
+    if (role === 'sec') { const m = list.find((x) => same(x) && isDom(chordTones(x.r + x.q))); return m ? m.r + m.q : name + '7'; }
+    const m = nc && same(nc) ? nc : list.find(same);
+    if (m) return m.r + m.q;
+    if ((blues && ty === 'maj' && [0, 5, 7].includes(tiv)) || role === 'dom') return name + '7';
+    if (!sev) return name + TRI[ty];
+    const i = set.findIndex((d) => d[0] === tiv && d[1] === ty);
+    return name + (i >= 0 ? chord(pal7[i].sym).q : ty === 'maj' ? 'maj7' : ty === 'min' ? 'm7' : TRI[ty]);
+  };
+  const add = (tiv, ty, why, role, put = 'next') => {
+    tiv = ((tiv % 12) + 12) % 12;
+    if (seen.has(tiv + ty) || rows.length >= 6) return;
+    seen.add(tiv + ty);
+    const sym = dress(tiv, ty, role); rows.push({ sym, rom: roman(chord(sym), key), why, put });
+  };
+  const inKey = (tiv) => set.find((d) => !d[3] && d[0] === ((tiv % 12) + 12) % 12 && d[1] !== 'dim');
+  const j = judge(c, key);
+  const cls = (!p.min && ((iv === 7 && (tr === 'maj' || tr === 'aug')) || (iv === 11 && tr === 'dim'))) || (p.min && ((iv === 7 && (tr === 'maj' || tr === 'min')) || (iv === 11 && tr === 'dim'))) ? 'D'
+    : p.min && iv === 10 && tr === 'maj' ? 'VII' : j.startsWith('Dominante secundaria') ? 'sec' : j === 'Tónica' ? 'T' : j === 'Subdominante' ? 'S' : 'out';
+  if (cls === 'D') { add(0, tonic, 'resuelve a la tónica'); add(p.min ? 8 : 9, p.min ? 'maj' : 'min', 'resolución rota'); }
+  else if (cls === 'VII') { add(3, 'maj', 'resuelve al relativo mayor'); add(0, 'min', 'resuelve a la tónica'); }
+  else if (cls === 'sec') { const d = inKey(iv + 5); if (d) add(d[0], d[1], 'resuelve'); }
+  else if (cls === 'T') { add(5, tonic, 'subdominante'); if (p.min) add(8, 'maj', 'subdominante'); else add(2, 'min', 'subdominante'); add(7, 'maj', 'dominante', 'dom'); }
+  else if (cls === 'S') { add(7, 'maj', 'dominante', 'dom'); add(0, tonic, 'vuelve a la tónica'); }
+  else {
+    if (dom) { const a = inKey(iv + 5), b = inKey(iv + 11); if (a) add(a[0], a[1], 'resuelve una quinta abajo'); if (b) add(b[0], b[1], 'resuelve por semitono'); }
+    add(0, tonic, 'vuelve a la tónica');
+  }
+  if (nc && String(next) !== String(active)) {
+    const niv = (pcOf(nc.r) - p.t + 12) % 12, ntr = triad(nc.q);
+    if (niv !== 0 && set.some((d) => d[0] === niv && d[1] === ntr)) add(niv + 7, 'maj', 'dominante secundaria hacia ' + roman(chord(nc.r + TRI[ntr]), key), 'sec', 'append');
+  }
+  if (!p.min && (cls === 'D' || cls === 'T' || cls === 'S')) for (const [tiv, ty] of [[10, 'maj'], [5, 'min'], [8, 'maj']]) add(tiv, ty, 'préstamo del modo menor');
+  return rows;
+}
