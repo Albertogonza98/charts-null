@@ -20,7 +20,7 @@ There is no build and no linter. The files in the repo are what gets served. Tes
   - `?prueba` forces the local store (localStorage, no account). Without it the app talks to the production Firebase project in `js/firebase-config.js`, and Google sign-in only works from domains authorized in the Firebase console.
   - The service worker is only registered on `https:`, so local http runs never hit the cache logic in `sw.js`.
 - Syntax check: `for f in js/*.js; do node --input-type=module --check < "$f"; done; node --check sw.js`
-- Exercise pure logic in Node (no DOM needed): `js/theory.js`, `js/instruments.js`, `js/harmony.js`, and `toText`/`parseText` in `js/export.js` import cleanly, e.g.
+- Exercise pure logic in Node (no DOM needed): `js/theory.js`, `js/instruments.js`, `js/harmony.js`, `js/riff.js`, and `toText`/`parseText` in `js/export.js` import cleanly, e.g.
   `node --input-type=module -e "const T=await import('$PWD/js/theory.js'); console.log(T.roman(T.chord('Am7'),'C'))"`
   `js/app.js`, `js/store.js`, `js/sound.js` and `makePdf` need a browser.
 

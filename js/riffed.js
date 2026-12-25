@@ -83,7 +83,7 @@ function loadPrefs() {
   try { p = JSON.parse(localStorage.getItem(PREF)) || {}; } catch (e) { p = {}; }
   return { fb: ['guia', 'escrito', 'nada'].includes(p.fb) ? p.fb : 'guia', multi: p.multi !== false, click: p.click !== false, loop: p.loop !== false, mix: ['both', 'harm', 'orig'].includes(p.mix) ? p.mix : 'both' };
 }
-const TAPTXT = 'Aquí se toca el ritmo', MAXMSG = 'Este riff ya tiene el máximo de pisadas para su duración.';
+const TAPTXT = 'Aquí se toca el ritmo', MAXMSG = 'Este riff ya tiene el máximo de pisadas para su duración.', COLMSG = 'Este riff ya llegó al máximo de columnas. Quita huecos para seguir.';
 const COUNT = 4, MAXBARS = 8, MAXPASS = 12;
 let ED = null, clip = null; // el editor abierto; lo copiado (sirve entre riffs)
 export const riffEditorOpen = () => (ED ? ED.id : null);
@@ -97,6 +97,8 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   const savePrefs = () => { try { localStorage.setItem(PREF, JSON.stringify(P)); } catch (e) {} };
   const R = { tuning: riff.tuning.slice(), bars: riff.bars, div: riff.div, steps: riff.steps.map((x) => ({ ...x })), cells: RF.notesToCells(riff.notes),
     harm: riff.harm ? { ...riff.harm } : RF.harmDefault(key), hand: riff.steps.length, tempo: clampTempo(tempo), take: null, passes: null, best: 0, pick: 0, log: null };
+  // Un riff guardado a 8 casillas con una nota en semicorchea impar se abre a 16: si no, esa nota no se vería aquí y sí en la lista.
+  R.div = showDiv(R.div, R.cells);
   const root = document.createElement('div');
   root.className = 'rf rfed'; root.id = 'riffed'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', 'Editor de riff');
   root.innerHTML = `<div class="rfin">
@@ -303,7 +305,8 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   function setFret(v) {
     if (cur.g === 's') {
       const fresh = v != null && !(R.steps[cur.p] && Object.keys(R.steps[cur.p]).length);
-      if (fresh && (RF.stepCount(R.steps) >= R.bars * 16 || cur.p >= RF.MAXCOLS)) return say(MAXMSG);
+      if (fresh && cur.p >= RF.MAXCOLS) return say(COLMSG);
+      if (fresh && RF.stepCount(R.steps) >= R.bars * 16) return say(MAXMSG);
       for (let i = 0; i <= cur.p; i++) if (!R.steps[i]) R.steps[i] = {};
       if (v == null) delete R.steps[cur.p][cur.s]; else R.steps[cur.p][cur.s] = v;
       while (R.steps.length && !Object.keys(R.steps[R.steps.length - 1]).length) R.steps.pop();
@@ -437,7 +440,7 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
     const ss = sel && sel.g === 's' ? sel : null;
     if (ss) ({ a, b } = ss);
     else { if (cur.g !== 's' || cur.p >= n) return say('Primero toca una casilla de la pisada (paso 1) donde quieres hacer el cambio, o selecciona un tramo.'); a = b = cur.p; }
-    if (op === 'ins') { if (n >= RF.MAXCOLS) return say(MAXMSG); R.steps.splice(a, 0, {}); if (ss) sel = { g: 's', a: a + 1, b: b + 1 }; cur.g = 's'; cur.p = a; }
+    if (op === 'ins') { if (n >= RF.MAXCOLS) return say(COLMSG); R.steps.splice(a, 0, {}); if (ss) sel = { g: 's', a: a + 1, b: b + 1 }; cur.g = 's'; cur.p = a; }
     else if (op === 'del') { R.steps.splice(a, b - a + 1); sel = null; }
     else { if (a + op < 0 || b + op >= RF.MAXCOLS) return; const m = RF.movedSteps(R.steps, a, b, op); R.steps = m.steps; if (ss) sel = { g: 's', a: m.a, b: m.b }; cur.g = 's'; cur.p = m.a; }
     commitSteps();
@@ -518,7 +521,8 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
     const A = G[g], n = R.tuning.length;
     // lo copiado puede venir de un riff con más cuerdas: solo entran las de esta afinación
     const cols = clip.cols.map((x) => { const o = {}; for (const k in x) if (+k < n) o[k] = x[k]; return o; });
-    if (g === 's' && (RF.stepCount(R.steps) + RF.stepCount(cols) > R.bars * 16 || Math.max(R.steps.length, r.a) + cols.length > RF.MAXCOLS)) return say(MAXMSG);
+    if (g === 's' && Math.max(R.steps.length, r.a) + cols.length > RF.MAXCOLS) return say(COLMSG);
+    if (g === 's' && RF.stepCount(R.steps) + RF.stepCount(cols) > R.bars * 16) return say(MAXMSG);
     const m = RF.pasteCols(g, A.get(), r.a, cols); A.set(m.arr);
     if (g === 's') { sel = { g, a: r.a, b: r.a + cols.length - 1 }; cur.g = 's'; cur.p = r.a; }
     else {
@@ -609,7 +613,7 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   $('shl').onclick = () => nudge(-1); $('shr').onclick = () => nudge(1);
   $('sh0').onclick = () => { const ps = Object.keys(R.cells).map((k) => +k.split(',')[0]); if (ps.length) shift(-Math.min(...ps)); };
   $('fb').onchange = (e) => { P.fb = e.target.value; savePrefs(); };
-  $('multi').onchange = (e) => { P.multi = e.target.checked; savePrefs(); if (!analyze()) render(); };
+  $('multi').onchange = (e) => { if (rec) { e.target.checked = P.multi; return; } P.multi = e.target.checked; savePrefs(); if (!analyze()) render(); };
   $('click').onchange = (e) => { P.click = e.target.checked; savePrefs(); };
   $('loop').onchange = (e) => { P.loop = e.target.checked; savePrefs(); };
   $('ptake').onclick = () => playTake();

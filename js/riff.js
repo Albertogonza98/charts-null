@@ -96,7 +96,8 @@ export function analyzeTake({ times: raw, beatMs, bars, multi, pick, steps: give
   passes.forEach((x, i) => { const d = passes.reduce((acc, y) => acc + dist(x, y), 0); if (d < bestD) { bestD = d; best = i; } });
   const use = pick != null && passes[pick] ? pick : best, taps = passes[use];
   // 4. Más toques que pisadas escritas: las que faltan se agregan repitiendo la última.
-  const extra = Math.max(0, taps.length - N), last = steps[filled(steps)[N - 1]];
+  // Sin pasar del máximo de columnas: lo que no cabe se queda sin pisada, en vez de que la limpieza al leer corte otras.
+  const extra = Math.min(Math.max(0, MAXCOLS - steps.length), Math.max(0, taps.length - N)), last = steps[filled(steps)[N - 1]];
   for (let i = 0; i < extra; i++) steps.push({ ...last });
   const ord = filled(steps), cells = {};
   taps.forEach((pos, j) => { const st = steps[ord[j]]; for (const k in st) if (+k < strings) cells[pos + ',' + k] = st[k]; });

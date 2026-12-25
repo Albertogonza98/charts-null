@@ -283,4 +283,60 @@ t('tono de la canción: un símbolo que no es acorde no rompe nada', () => {
   assert.equal(gsk(['C', 'xyz', 'G', '<img>', 'C'], 'D'), 'C');
 });
 
+// ---------- pendientes menores de la revisión ----------
+import { fretboardSVG, pianoSVG } from '../js/instruments.js';
+t('pendientes: no se ofrece la dominante de paso hacia un acorde disminuido', () => {
+  assert.ok(!nx({ key: 'C', active: 'C', next: 'Bdim', chart: ['C', 'Bdim'] }).some((x) => x.why.startsWith('dominante secundaria')));
+  assert.ok(nx({ key: 'C', active: 'C', next: 'Am', chart: ['C', 'Am'] }).some((x) => x.sym === 'E7' && x.put === 'append')); // control
+});
+t('pendientes: la escala cambia si el acorde tiene una nota fuera de la del tono', () => {
+  assert.deepEqual(sc('Gmaj7', 'C'), ['G jónica: G A B C D E F#']);
+  assert.deepEqual(sc('Am6', 'C'), ['A dórica: A B C D E F# G']);
+  assert.deepEqual(sc('Em9', 'C'), ['E eólica: E F# G A B C D']);
+  assert.match(sc('G7#5', 'C')[0], /^G tonos enteros: /);
+  assert.match(sc('Bdim7', 'C')[0], /^B disminuida: /);
+  assert.deepEqual(sc('G7', 'C'), ['G mixolidia: G A B C D E F']);   // controles: lo que ya cabía no cambia
+  assert.deepEqual(sc('Em7', 'C'), ['E frigia: E F G A B C D']);
+  assert.deepEqual(sc('Dm6', 'C'), ['D dórica: D E F G A B C']);
+});
+t('pendientes: el bajo de paso que es una inversión del mismo acorde también se ofrece dentro del compás', () => {
+  const r = bm({ key: 'C', active: 'C', next: 'F' });
+  assert.deepEqual(r.map((x) => x.sym + ' ' + x.put), ['C/E replace', 'C/G replace', 'C/E append']);
+  assert.equal(r[2].why, 'de paso hacia F (bajo C - E - F)');
+  const g = bm({ key: 'C', active: 'G7', next: 'C' }).map((x) => x.sym + ' ' + x.put);
+  assert.ok(!g.includes('G/B append'), g.join(', '));
+  assert.ok(g.includes('G7/B append') && g.includes('G7/B replace') && g.includes('F/A append'), g.join(', '));
+});
+t('pendientes: una dominante de paso resuelve a la dominante del tono con su séptima', () => {
+  assert.equal(syms({ key: 'C', active: 'D7', chart: ['D7'] })[0], 'G7');
+  assert.equal(syms({ key: 'Am', active: 'B7', chart: ['B7'] })[0], 'E7');
+  assert.equal(syms({ key: 'C', active: 'A7', chart: ['A7'] })[0], 'Dm');   // control: hacia otro grado no cambia
+});
+t('pendientes: el sexto grado del tono menor se dice igual en la lista y en las sugerencias', () => {
+  const f = nx({ key: 'Am', active: 'Am' }).find((x) => x.sym === 'F');
+  assert.equal(f.why, 'sexto grado');
+  assert.equal(H.plainWhy(f.why), 'sigue cerca de casa, con otro color');
+  assert.match(H.plainFn(T.judge(T.chord('F'), 'Am')), /^casa/);
+  assert.equal(nx({ key: 'Am', active: 'Am' }).find((x) => x.sym === 'Dm').why, 'subdominante');   // control
+});
+t('pendientes: qué puede seguir en tonos con bemoles', () => {
+  assert.deepEqual(syms({ key: 'Bb', active: 'Bb' }), ['Eb', 'Cm', 'F7', 'Ab', 'Ebm', 'Gb']);
+  assert.deepEqual(syms({ key: 'Eb', active: 'Bb7' }), ['Eb', 'Cm', 'Db', 'Abm', 'B']);
+  assert.deepEqual(syms({ key: 'Gm', active: 'Gm' }), ['Cm', 'Eb', 'D7']);
+});
+t('pendientes: notas del acorde disminuido con séptima y del acorde 69', () => {
+  assert.deepEqual(chordTones('Cdim7').labels, ['R', 'b3', 'b5', 'bb7']);
+  assert.deepEqual(chordTones('C69').ivs, [0, 4, 7, 9, 2]);
+  assert.deepEqual(chordTones('Cm69').ivs, [0, 3, 7, 9, 2]);
+  assert.ok(chordTones('C9').ivs.includes(10) && chordTones('C13').ivs.includes(10) && chordTones('C7').ivs.includes(10)); // controles
+  assert.deepEqual(chordTones('C6').ivs, [0, 4, 7, 9]);
+});
+t('pendientes: la vista de intervalos usa el nombre que da el cifrado', () => {
+  const ct = chordTones('E7#9'), txt = (h) => [...h.matchAll(/>([^<>]{1,4})<\/text>/g)].map((m) => m[1]);
+  const fb = txt(fretboardSVG({ tuning: ['E', 'A', 'D', 'G', 'B', 'E'], ct, key: 'E', showScale: false, labels: 'iv', picks: [] }));
+  const pn = txt(pianoSVG({ ct, key: 'E', showScale: false, labels: 'iv', picks: new Set() }));
+  assert.ok(fb.includes('#9') && !fb.includes('b3'), fb.join(' '));
+  assert.ok(pn.includes('#9') && !pn.includes('b3'), pn.join(' '));
+});
+
 console.log(n + ' pruebas de armonía pasaron');

@@ -74,7 +74,8 @@ async function fireStore(cfg) {
     }
     return o;
   };
-  const list = (s) => s.docs.map((d) => ({ id: d.id, ...d.data() }));
+  // El id es el del documento: va al final para que un campo id escrito dentro no lo suplante.
+  const list = (s) => s.docs.map((d) => ({ ...d.data(), id: d.id }));
   const songRef = (b, s) => F.doc(db, 'bands', b, 'songs', s);
   const mapUser = (u) => u && { uid: u.uid, name: u.displayName || u.email || 'Sin nombre', email: u.email || '' };
   Au.getRedirectResult(auth).catch(() => {});
@@ -166,7 +167,7 @@ function localStore() {
   try { signed = localStorage.getItem(KEY + '-in') === '1'; } catch (e) {}
   const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(docs)); } catch (e) {} };
   const kids = (col) => Object.keys(docs).filter((p) => p.startsWith(col + '/') && !p.slice(col.length + 1).includes('/'))
-    .map((p) => ({ id: p.slice(col.length + 1), ...JSON.parse(JSON.stringify(docs[p])) }));
+    .map((p) => ({ ...JSON.parse(JSON.stringify(docs[p])), id: p.slice(col.length + 1) })); // el id real al final: un campo id del documento no lo suplanta
   const fire = () => { persist(); setTimeout(() => watchers.forEach((w) => w()), 0); };
   const watch = (fn) => { watchers.add(fn); setTimeout(fn, 0); return () => watchers.delete(fn); };
   const setPath = (o, path, v) => {

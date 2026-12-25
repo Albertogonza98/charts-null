@@ -229,4 +229,11 @@ t('tono: el resultado siempre es una tónica y una escala que la segunda voz ace
   }
 });
 
+t('pendientes: los extras de una toma no pasan del máximo de columnas', () => {
+  const steps = [{ 0: 1 }, { 0: 2 }, ...Array.from({ length: 248 }, () => ({}))];   // 2 pisadas y 248 huecos a mano
+  const a = R.analyzeTake({ times: Array.from({ length: 20 }, (_, i) => i * 300), beatMs: 600, bars: 8, multi: false, pick: null, steps, hand: 250, strings: 6 });
+  assert.equal(a.steps.length, R.MAXCOLS); assert.equal(a.extra, 6);
+  assert.equal(R.stepCount(R.cleanRiff({ id: 'r', inst: 'Guitarra', name: 'X', order: 1, tuning: STD, bars: a.bars, div: a.div, steps: a.steps, notes: R.cellsToNotes(a.cells) }).steps), 8);
+});
+
 console.log(n + ' pruebas de riffs pasaron');

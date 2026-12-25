@@ -33,6 +33,7 @@ function scale(root, name, key) {
     : iv.length === 7 ? iv.map((x, i) => spell(root, x, i, key)) : iv.map((x) => nm(pcOf(root) + x, key));
   return { name: root + ' ' + name, notes };
 }
+const ALT = { maj: ['jónica', 'lidia'], dom: ['mixolidia', 'tonos enteros'], min: ['eólica', 'dórica', 'frigia'], dim: ['locria', 'disminuida'], aug: ['tonos enteros'] };
 const triad = (q) => { const ty = qtype(q); return ty === 'hdim' ? 'dim' : ty; };
 // Acorde de tipo dominante: tiene tercera mayor y séptima menor (7, 9, 13 y sus alterados).
 const isDom = (ct) => !!ct && ct.ivs.includes(4) && ct.ivs.includes(10);
@@ -48,7 +49,15 @@ export function chordScales(sym, key) {
   if (dom && !p.min && (iv === 0 || iv === 5)) return mk('mixolidia', 'pentatónica menor'); // blues: I7 y IV7
   if (p.min && tr === 'maj' && iv === 7) return mk('frigia dominante'); // el V mayor del tono menor
   const mode = MODE[p.min ? 'min' : 'maj'][iv];
-  if (mode && diatonic(p, iv, tr) && !(dom && mode !== 'mixolidia')) return mk(mode);
+  // La escala del tono solo sirve si todas las notas del acorde caben en ella (Gmaj7 en Do trae Fa#: no es mixolidia).
+  const fits = (name) => ct.ivs.every((x) => SC[name].includes(((x % 12) + 12) % 12));
+  if (mode && diatonic(p, iv, tr) && !(dom && mode !== 'mixolidia')) {
+    if (fits(mode)) return mk(mode);
+    // Si no cabe, la escala donde sí cabe el acorde y que comparte más notas con el tono.
+    const keyPcs = SC[p.min ? 'eólica' : 'jónica'].map((x) => (p.t + x) % 12), shared = (name) => SC[name].filter((x) => keyPcs.includes((pcOf(c.r) + x) % 12)).length;
+    const alt = (ALT[dom ? 'dom' : tr] || []).filter(fits).sort((a, b) => shared(b) - shared(a))[0];
+    if (alt) return mk(alt);
+  }
   if (dom || (/sus/.test(c.q) && ct.ivs.includes(10))) return mk('mixolidia');
   return mk({ maj: 'lidia', min: 'dórica', hdim: 'locria', dim: 'disminuida', aug: 'tonos enteros' }[qtype(c.q)]);
 }
@@ -147,7 +156,7 @@ export function plainFn(fn, target) {
 // La razón de una sugerencia, dicha sin palabras de teoría. Lo que no está en la lista se queda como viene.
 const WHY = { 'resuelve a la tónica': 'vuelve a casa', 'vuelve a la tónica': 'vuelve a casa', 'resolución rota': 'parece que vuelve a casa, pero sorprende',
   'resuelve al relativo mayor': 'lleva al tono mayor vecino', 'resuelve': 'a donde empuja este acorde', 'resuelve una quinta abajo': 'a donde empuja este acorde',
-  'resuelve por semitono': 'resbala medio tono hacia abajo', 'subdominante': 'se aleja de casa', 'dominante': 'crea tensión para volver a casa',
+  'resuelve por semitono': 'resbala medio tono hacia abajo', 'subdominante': 'se aleja de casa', 'sexto grado': 'sigue cerca de casa, con otro color', 'dominante': 'crea tensión para volver a casa',
   'préstamo del modo menor': 'prestado del tono menor: color más oscuro' };
 export const plainWhy = (why) => { const w = String(why || ''); return w.startsWith('dominante secundaria hacia') ? 'tensión de paso hacia el acorde que ya sigue' : WHY[w] || w; };
 
@@ -185,8 +194,8 @@ export function nextChords({ key, active, next, chart, sev }) {
     : p.min && iv === 10 && tr === 'maj' ? 'VII' : j.startsWith('Dominante secundaria') ? 'sec' : j === 'Tónica' ? 'T' : j === 'Subdominante' ? 'S' : 'out';
   if (cls === 'D') { add(0, tonic, 'resuelve a la tónica'); add(p.min ? 8 : 9, p.min ? 'maj' : 'min', 'resolución rota'); }
   else if (cls === 'VII') { add(3, 'maj', 'resuelve al relativo mayor'); add(0, 'min', 'resuelve a la tónica'); }
-  else if (cls === 'sec') { const d = inKey(iv + 5); if (d) add(d[0], d[1], 'resuelve'); }
-  else if (cls === 'T') { add(5, tonic, 'subdominante'); if (p.min) add(8, 'maj', 'subdominante'); else add(2, 'min', 'subdominante'); add(7, 'maj', 'dominante', 'dom'); }
+  else if (cls === 'sec') { const d = inKey(iv + 5); if (d && d[0] === 7) add(7, 'maj', 'resuelve', 'dom'); else if (d) add(d[0], d[1], 'resuelve'); } // hacia el V: la dominante, con su séptima
+  else if (cls === 'T') { add(5, tonic, 'subdominante'); if (p.min) add(8, 'maj', 'sexto grado'); else add(2, 'min', 'subdominante'); add(7, 'maj', 'dominante', 'dom'); }
   else if (cls === 'S') { add(7, 'maj', 'dominante', 'dom'); add(0, tonic, 'vuelve a la tónica'); }
   else {
     if (dom) { const a = inKey(iv + 5), b = inKey(iv + 11); if (a) add(a[0], a[1], 'resuelve una quinta abajo'); if (b) add(b[0], b[1], 'resuelve por semitono'); }
@@ -194,7 +203,7 @@ export function nextChords({ key, active, next, chart, sev }) {
   }
   if (nc && String(next) !== String(active)) {
     const niv = (pcOf(nc.r) - p.t + 12) % 12, ntr = triad(nc.q);
-    if (niv !== 0 && set.some((d) => d[0] === niv && d[1] === ntr)) add(niv + 7, 'maj', 'dominante secundaria hacia ' + roman(chord(nc.r + TRI[ntr]), key), 'sec', 'append');
+    if (niv !== 0 && ntr !== 'dim' && set.some((d) => d[0] === niv && d[1] === ntr)) add(niv + 7, 'maj', 'dominante secundaria hacia ' + roman(chord(nc.r + TRI[ntr]), key), 'sec', 'append');
   }
   if (!p.min && (cls === 'D' || cls === 'T' || cls === 'S')) for (const [tiv, ty] of [[10, 'maj'], [5, 'min'], [8, 'maj']]) add(tiv, ty, 'préstamo del modo menor');
   return rows;
@@ -206,7 +215,7 @@ export function nextChords({ key, active, next, chart, sev }) {
 export function bassMoves({ key, active, next }) {
   const c = chord(String(active || '')); if (!c) return [];
   const ct = chordTones(active), p = parseKey(key), rows = [], base = c.r + c.q;
-  const push = (sym, why, put) => { if (!rows.some((r) => r.sym === sym)) rows.push({ sym, why, put }); };
+  const push = (sym, why, put) => { if (!rows.some((r) => r.sym === sym && r.put === put)) rows.push({ sym, why, put }); };
   if (!c.b && c.q !== '5') {
     const third = ct.ivs.includes(4) ? 4 : ct.labels.includes('b3') ? 3 : null;
     const fi = ct.labels.findIndex((l) => l === '5' || l === 'b5' || l === '#5'), fifth = fi >= 0 ? ct.ivs[fi] : null;
@@ -226,7 +235,9 @@ export function bassMoves({ key, active, next }) {
     if (i >= 0 && ['3', 'b3', '5', 'b5', '#5', '7', 'b7'].includes(nt.labels[i])) { push(nc.r + nc.q + '/' + nameOf(x), why, 'append'); continue; }
     // Si no, la triada del tono que tiene esa nota como tercera (G/B entre C y Am). Nunca una disminuida.
     const d = DIA[p.min ? 'min' : 'maj'].find((z) => !z[3] && ((z[1] === 'maj' && (p.t + z[0] + 4) % 12 === x) || (z[1] === 'min' && (p.t + z[0] + 3) % 12 === x)));
-    if (d) push(degName(key, d[0]) + TRI[d[1]] + '/' + nameOf(x), why, 'append');
+    // Si esa triada es el propio acorde activo, se ofrece con su cifrado completo (G7/B y no G/B): es su inversión, puesta de paso.
+    if (d && (p.t + d[0]) % 12 === pcOf(c.r) && !c.b && ct.pcs.includes(x)) push(base + '/' + nameOf(x), why, 'append');
+    else if (d) push(degName(key, d[0]) + TRI[d[1]] + '/' + nameOf(x), why, 'append');
   }
   // Bajo que baja por grado bajo el mismo acorde (Am - Am/G - F). Con séptima no: esa nota ya es una inversión o choca con ella.
   // Tampoco si el acorde ya trae su bajo escrito: se ofrecería otra vez el mismo acorde.

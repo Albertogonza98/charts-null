@@ -47,7 +47,7 @@ export function chordTones(sym) {
   else if (/sus/.test(q)) set = set.map((x) => (x === 3 || x === 4 ? 5 : x));
   if (ty !== 'hdim' && ty !== 'dim') {
     if (/maj(7|9|11|13)|M7|Δ/.test(q)) set.push(11);
-    else if (/(^|[^d])(7|9|11|13)/.test(q.replace(/add\d+/, ''))) set.push(10);
+    else if (/(^|[^d])(7|9|11|13)/.test(q.replace(/add\d+/, '').replace(/6\/?9/, ''))) set.push(10); // C69 es sexta y novena, sin séptima
   }
   // Una 9, 11 o 13 natural solo cuenta si no lleva b o # delante: E7#9 no tiene además la novena natural.
   if (/6/.test(q) && !/b6/.test(q)) add(9, '6');
@@ -61,11 +61,13 @@ export function chordTones(sym) {
   if (/#5/.test(q)) set = set.map((x) => (x === 7 ? 8 : x));
   if (/b9/.test(q)) add(1, 'b9');
   if (/#9/.test(q)) add(3, '#9');
+  if (ty === 'dim' && set.includes(9)) lab[9] = 'bb7'; // la séptima del disminuido es disminuida, no una sexta
   const root = pcOf(c.r);
   set = [...new Set(set)];
   return { sym: first, root, ivs: set, pcs: set.map((x) => (root + x) % 12), bass: c.b ? pcOf(c.b) : null, labels: set.map((x) => lab[x] || IV[x]) };
 }
-const ivOf = (ct, pc) => (ct ? IV[(pc - ct.root + 12) % 12] : '');
+// El nombre del intervalo: el que da el cifrado si la nota es del acorde (#9 y no b3); si no, el de la tabla.
+const ivOf = (ct, pc) => { if (!ct) return ''; const i = ct.pcs.indexOf(((pc % 12) + 12) % 12); return i >= 0 ? ct.labels[i] : IV[(pc - ct.root + 12) % 12]; };
 
 // Diapasón: cuerdas de grave (abajo) a aguda (arriba), como en la tablatura.
 export function fretboardSVG({ tuning, ct, key, showScale, labels, picks, frets = 15 }) {

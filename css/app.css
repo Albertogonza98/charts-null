@@ -81,10 +81,6 @@ input,select{font-size:16px}
 #rev{margin:0;padding:0;list-style:none;display:grid;gap:4px;font-size:14px}
 #rev li button{min-height:36px;width:100%;text-align:left;font:500 14px Archivo,sans-serif;border:0;border-left:3px solid var(--red);background:var(--chip);padding:6px 10px}
 #rev li.ok{color:var(--mut)}
-table{border-collapse:collapse;width:100%;font-size:14px}
-td,th{text-align:left;padding:5px 6px;border-bottom:1px solid var(--soft);vertical-align:top}
-th{font-size:13px;color:var(--mut)}
-td.c{font:700 17px Kalam,cursive;white-space:nowrap}
 .empty{padding:40px 10px;text-align:center}
 .empty h2{font:700 30px/1.1 "Archivo Narrow",sans-serif;margin:0 0 10px}
 .empty p{color:var(--mut);max-width:44ch;margin:0 auto 18px}
@@ -140,7 +136,6 @@ button.ghost{border-color:var(--soft);color:var(--mut)}
 .who[hidden]{display:none}
 .chk{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:15px}
 .chk input{width:20px;height:20px}
-.scroll{overflow-x:auto}
 .login{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:var(--top);color:#f2f0ec}
 .login .logo{font:700 clamp(44px,12vw,72px)/1 "Archivo Narrow",sans-serif;margin-bottom:12px}
 .login .logo b{color:#ff5a4a}

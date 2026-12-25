@@ -46,6 +46,19 @@ await ta('modo de prueba: una ruta peligrosa no contamina y las secciones llegan
   await st.updateSection(b, s, secs[0].id, { 'chords.__proto__.__del': 1, 'chords.ok1': 'C' });
   assert.equal((await new Promise((r) => st.watchSections(b, s, r)))[0].chords.ok1, 'C');
 });
+await ta('modo de prueba: un campo id dentro del documento no suplanta al id real', async () => {
+  const st = await makeStore(null);
+  const b = await st.createBand('B', { uid: 'local', name: 'yo' }, 'Bajo');
+  const s = await st.createSong(b, { title: 'T', id: 'falsa' }, [{ order: 1, name: 'Intro', barIds: ['ok1'], chords: { ok1: 'Am' }, id: 'falso' }]);
+  const secs = await new Promise((r) => st.watchSections(b, s, r));
+  assert.notEqual(secs[0].id, 'falso');
+  await st.updateSection(b, s, secs[0].id, { name: 'Verso' });   // con el id real, el cambio llega al documento
+  assert.equal((await new Promise((r) => st.watchSections(b, s, r)))[0].name, 'Verso');
+  await st.updatePart(b, s, 'bajo_x', { inst: 'Bajo', sec: 'x', id: 'otro' });
+  assert.equal((await new Promise((r) => st.watchParts(b, s, r)))[0].id, 'bajo_x');
+  const songs = await new Promise((r) => st.watchSongs(b, r));
+  assert.equal(songs[0].id, s);
+});
 await ta('modo de prueba: los riffs se guardan, llegan limpios y un riff borrado no vuelve', async () => {
   const st = await makeStore(null);
   const b = await st.createBand('B', { uid: 'local', name: 'yo' }, 'Guitarra');

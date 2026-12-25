@@ -93,7 +93,7 @@ function writeRiff(id, field, value, delay = 450) {
   if (!delay) return run();
   pendingRiffs.set(k, { id, field, value, timer: setTimeout(run, delay) });
 }
-function flushRiffs() { for (const [k, q] of pendingRiffs) { clearTimeout(q.timer); pendingRiffs.delete(k); S.store.updateRiff(S.bandId, S.songId, q.id, { [q.field]: q.value, updatedBy: S.user.name, updatedAt: Date.now() }).catch(failed); } }
+function flushRiffs() { for (const [k, q] of pendingRiffs) { clearTimeout(q.timer); pendingRiffs.delete(k); S.store.updateRiff(S.bandId, S.songId, q.id, { [q.field]: q.value, updatedBy: S.user?.name || '', updatedAt: Date.now() }).catch(failed); } }
 function onRiffs(list) {
   for (const r of list) for (const q of pendingRiffs.values()) if (q.id === r.id) { if (q.value && q.value.__del) delete r[q.field]; else r[q.field] = q.value; }
   S.riffs = list;
@@ -540,14 +540,21 @@ function paintHarmony() {
   const key = song()?.key || 'C', secs = hsecs(), part = S.tab !== 'General', list = $('hlist');
   if (list) {
     const h = H.songHarmony(secs, key);
-    list.innerHTML = h.length ? h.map((x, i) => `<h3>${LET(i)} · ${esc(x.name || '—')}</h3>` + (x.bars.length ? x.bars.map((b) => `<button type="button" class="hbar${S.act.s === x.id && S.act.b === b.id ? ' on' : ''}" data-hb="${esc(x.id)}|${esc(b.id)}"><span class="hn">${esc(b.n)}</span><span>${b.items.length
+    // La lista solo se vuelve a armar si cambió; elegir otro compás nada más mueve la marca (así no se pierde el foco ni el lugar).
+    const html = h.length ? h.map((x, i) => `<h3>${LET(i)} · ${esc(x.name || '—')}</h3>` + (x.bars.length ? x.bars.map((b) => `<button type="button" class="hbar" data-hb="${esc(x.id)}|${esc(b.id)}"><span class="hn">${esc(b.n)}</span><span>${b.items.length
       ? b.items.map((it) => `<span class="hi1"><b>${esc(it.sym)}</b>${it.rom ? ' <small>' + esc(it.rom) + '</small>' : ''} <i>${esc(fnWords(it.sym, it.fn, key))}</i></span>`).join('') : '<i>vacío</i>'}</span></button>`).join('') : '<p>Sin compases.</p>')).join('') : '<p>Aún no hay secciones.</p>';
+    if (list.hHtml !== html) { list.innerHTML = html; list.hHtml = html; }
+    const cur = S.act.s + '|' + S.act.b;
+    list.querySelectorAll('.hbar').forEach((b) => { const on = b.dataset.hb === cur; b.classList.toggle('on', on); if (on && list.scrollHeight > list.clientHeight) { const t = b.offsetTop - list.offsetTop; if (t < list.scrollTop || t + b.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = t - 8; } });
   }
   markActive();
   const a = H.activeOf(secs, S.act.s, S.act.b), c = a.sym && T.chord(a.sym), ct = a.sym && chordTones(a.sym);
   // En pantallas angostas esta caja se pega abajo de la pantalla (ver app.css): sin acorde se esconde, y "Ver más" la abre entera.
   box.classList.toggle('none', !c || !ct); box.classList.toggle('open', !!S.hdock);
-  if (!c || !ct) { box.innerHTML = '<h2>Compás activo</h2><p>Toca un compás para ver su armonía.</p>'; return; }
+  if (!c || !ct) {
+    const picked = S.secs.some((x) => x.id === S.act.s && (x.barIds || []).includes(S.act.b)), txt = String(a.text || '').trim();
+    box.innerHTML = '<h2>Compás activo</h2><p>' + (!picked ? 'Toca un compás para ver su armonía.' : !txt ? 'Este compás está vacío: escribe un acorde para ver su armonía.'
+      : /^N\.?C\.?$/i.test(txt) ? 'Este compás va sin acorde (N.C.).' : 'No reconozco un acorde en este compás.') + '</p>'; return; }
   const si = S.secs.findIndex((x) => x.id === S.act.s), bn = (S.secs[si]?.barIds || []).indexOf(S.act.b) + 1;
   let h = `<button type="button" class="sm hdk" data-hdock="1" aria-expanded="${S.hdock ? 'true' : 'false'}">${S.hdock ? 'Cerrar' : 'Ver más'}</button><h2>Compás activo</h2><p class="hwh">${LET(si)} · compás ${esc(bn)}: <b>${esc(a.sym)}</b></p>
     <p class="hfn">${esc(H.degWords(a.sym, key))} <small>${esc(T.roman(c, key))}</small> · ${esc(fnWords(a.sym, T.judge(c, key), key))}</p>
@@ -603,7 +610,7 @@ function analyze() {
     if (x.meter && !/^\d+\/\d+$/.test(x.meter)) probs.push({ s: x.id, m: `${L}: escribe el compás como 7/8` });
     if (x.meter && num(x.meter) % 2 && num(x.meter) > 3 && !x.group) probs.push({ s: x.id, m: `${L}: en ${x.meter} anota la agrupación (ej. 2+2+3)` });
     (x.barIds || []).forEach((id, j) => {
-      const b = x.chords?.[id] ?? '', ts = T.toks(b), cell = app.querySelector(`.ch[data-s="${x.id}"][data-b="${id}"]`), bar = cell && cell.parentNode;
+      const b = x.chords?.[id] ?? '', ts = T.toks(b), cell = app.querySelector(`.ch[data-s="${CSS.escape(x.id)}"][data-b="${CSS.escape(id)}"]`), bar = cell && cell.parentNode;
       let msg = '', end = '', ch = 0, sl = 0;
       ts.forEach((t) => { const k = T.tok(t);
         if (k.k === 'met') n = k.n; else if (k.k === 'end') end = k.n + '.'; else if (k.k === 'sl') sl++; else if (k.k === 'ch') ch++;
@@ -813,7 +820,7 @@ function bindSong() {
     if (a === 'addsec') { const o = (S.secs[S.secs.length - 1]?.order || 0) + 1000; S.store.addSection(S.bandId, S.songId, secData(o, 'Sección', 4)).catch(failed); return; }
     const se = b.closest('.sec'); if (se && a) { S.act.s = se.dataset.s; secOp(a, se.dataset.s, b); } });
   $('side').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.hb) { const [sid, bid] = b.dataset.hb.split('|'); S.act = { s: sid, b: bid }; return paintHarmony(); } // elegir el compás sin enfocar ni mover la página
+    if (b.dataset.hb) { const v = b.dataset.hb, i = v.lastIndexOf('|'); S.act = { s: v.slice(0, i), b: v.slice(i + 1) }; return paintHarmony(); } // el id de compás no lleva |; el de sección podría // elegir el compás sin enfocar ni mover la página
     if (b.dataset.hdock) { S.hdock = !S.hdock; return paintHarmony(); }
     if (b.dataset.hplay) return hearChange(b.dataset.hplay);
     if (b.dataset.hput) return putSuggested(b.dataset.hput);
