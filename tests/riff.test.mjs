@@ -615,4 +615,73 @@ t('pista: vaciarla quita solo esa pieza; un patrón que no existe o un golpe inv
   const src = { '0,7': 1 }; R.fillTrack(src, 7, 1, 1, 'e'); assert.deepEqual(src, { '0,7': 1 }); // no toca lo que recibe
 });
 
+// ---------- correcciones de la auditoría: escribir tocando ----------
+const seq = (k) => Array.from({ length: k }, (_, i) => ({ 0: i + 1 }));
+const take = (o) => R.analyzeTake({ beatMs: 500, bars: 1, multi: false, strings: 6, ...o, hand: o.steps.length });
+const posOf = (a) => R.cellsToNotes(a.cells).map((q) => q.p), fretsOf = (a) => R.cellsToNotes(a.cells).map((q) => q.f);
+t('calibrar: el retraso parejo de los toques sobre el clic, en ms', () => {
+  const on = (late, k = 8) => Array.from({ length: k }, (_, i) => i * 500 + late);
+  assert.equal(R.calibrate(on(80), 500), 80);
+  assert.equal(R.calibrate(on(-35), 500), -35);
+  assert.equal(R.calibrate(on(180), 500), 180); // más de una semicorchea: la compensación de la toma sola no llega ahí
+  assert.equal(R.calibrate(on(60).map((x, i) => x + [12, -9, 4, -14, 8, -3, 10, -8][i]), 500), 60);
+  assert.equal(R.calibrate(on(80, 3), 500), null);                                  // muy pocos toques
+  assert.equal(R.calibrate([0, 130, 260, 390, 500, 640, 770, 900], 500), null);     // no iban con el clic
+  assert.equal(R.calibrate(null, 500), null); assert.equal(R.calibrate(on(80), 0), null);
+});
+t('toma: con el retraso del aparato calibrado, 80 ms tarde a 120 ya no recorre el riff una casilla', () => {
+  const steps = seq(8), times = steps.map((_, i) => i * 250 + 80);
+  assert.deepEqual(posOf(take({ times, steps, cal: 80 })), [0, 2, 4, 6, 8, 10, 12, 14]);
+  assert.deepEqual(posOf(take({ times: times.map((x) => x + 40), steps, cal: 80 })), [0, 2, 4, 6, 8, 10, 12, 14]); // lo que sobra lo compensa la toma
+  assert.deepEqual(posOf(take({ times, steps, cal: 'x' })), posOf(take({ times, steps }))); // un dato raro no cuenta
+});
+t('pista de batería: dos golpes sueltos también usan el retraso calibrado', () => {
+  const o = { times: [590, 1590], beatMs: 500, bars: 1, multi: false, s: 3, v: 1, cells: {}, strings: 9 };
+  assert.deepEqual(posOf(R.analyzeTrack(o)), [5, 13]);            // sin calibrar caen una casilla tarde
+  assert.deepEqual(posOf(R.analyzeTrack({ ...o, cal: 90 })), [4, 12]);
+});
+t('cuadrícula: un riff de corcheas tocado chueco a 160 se queda en corcheas', () => {
+  const sx = 93.75, jit = [0, 52, -20, 30, -55, 10, 49, -15], times = jit.map((j, i) => i * 2 * sx + j);
+  const a = R.analyzeTake({ times, beatMs: 375, bars: 1, multi: false, steps: seq(8), hand: 8, strings: 6 });
+  assert.deepEqual(posOf(a), [0, 2, 4, 6, 8, 10, 12, 14]); assert.equal(a.div, 8);
+  assert.ok(posOf(R.analyzeTake({ times, beatMs: 375, bars: 1, multi: false, steps: seq(8), hand: 8, strings: 6, grid: 16 })).some((x) => x % 2)); // a la fuerza en semicorcheas
+});
+t('cuadrícula: una semicorchea de verdad se queda donde se tocó, sola o entre corcheas', () => {
+  const sx = 93.75, at = (cells, jit) => cells.map((c, i) => c * sx + jit[i]);
+  const o = { beatMs: 375, bars: 1, multi: false, strings: 6 };
+  assert.deepEqual(posOf(R.analyzeTake({ ...o, times: at([0, 2, 3, 4, 6, 8, 10, 12], [5, -8, 6, -4, 7, -6, 3, -5]), steps: seq(8), hand: 8 })), [0, 2, 3, 4, 6, 8, 10, 12]);
+  assert.deepEqual(posOf(R.analyzeTake({ ...o, times: at([0, 4, 7, 12], [4, -6, 5, -3]), steps: seq(4), hand: 4 })), [0, 4, 7, 12]);
+  assert.deepEqual(posOf(R.analyzeTake({ ...o, times: at([0, 4, 7, 12], [4, -6, 5, -3]), steps: seq(4), hand: 4, grid: 8 })), [0, 4, 8, 12]); // a la fuerza en corcheas
+  assert.deepEqual(posOf(R.analyzeTake({ ...o, times: at([1, 5, 9, 13], [0, 0, 0, 0]).map((x) => x), steps: seq(4), hand: 4 })), [1, 5, 9, 13]); // todo en la segunda semicorchea
+});
+t('vueltas: con dos vueltas distintas gana la que trae tantos toques como pisadas, y si empatan se avisa', () => {
+  const L = 2000, o = { beatMs: 500, bars: 1, multi: true, strings: 6, steps: seq(4), hand: 4 };
+  const a = R.analyzeTake({ ...o, times: [0, 500, 1500, L, L + 500, L + 1000, L + 1500] }); // a la primera le falta un toque
+  assert.equal(a.pick, 1); assert.deepEqual(posOf(a), [0, 4, 8, 12]); assert.equal(a.tie, false);
+  const b = R.analyzeTake({ ...o, times: [0, 500, 1000, 1500, L, L + 500, L + 1250, L + 1500] }); // iguales en número, distintas en ritmo
+  assert.equal(b.pick, 0); assert.equal(b.tie, true);
+  const c = R.analyzeTake({ ...o, times: [0, 500, 1000, 1500, L, L + 500, L + 1000, L + 1500] });
+  assert.equal(c.tie, false);
+  // con tres, dos vueltas iguales de 5 toques le ganan a una de 4: lo que se tocó parejo manda
+  const d = R.analyzeTake({ ...o, times: [0, 500, 1000, 1250, 1500, L, L + 500, L + 1000, L + 1250, L + 1500, 2 * L, 2 * L + 500, 2 * L + 1000, 2 * L + 1500] });
+  assert.equal(posOf(d).length, 5); assert.equal(d.tie, false);
+});
+t('toma: tocar exactamente el doble de las pisadas escritas es tocar el riff dos veces', () => {
+  const o = { beatMs: 500, bars: 2, multi: true, strings: 6, steps: seq(4), hand: 4 };
+  const a = R.analyzeTake({ ...o, times: [0, 500, 1000, 1500, 2000, 2500, 3000, 3500] });
+  assert.deepEqual(fretsOf(a), [1, 2, 3, 4, 1, 2, 3, 4]); assert.equal(a.cycle, 2); assert.equal(a.hand, 4); assert.equal(a.steps.length, 8);
+  const b = R.analyzeTake({ ...o, times: [0, 500, 1000, 1500, 2000, 2500] }); // 6 toques: sigue la regla de repetir la última
+  assert.deepEqual(fretsOf(b), [1, 2, 3, 4, 4, 4]); assert.equal(b.cycle, 0); assert.equal(b.extra, 2);
+  const c = R.analyzeTake({ ...o, steps: seq(1), hand: 1, times: [0, 500, 1000] });
+  assert.deepEqual(fretsOf(c), [1, 1, 1]); assert.equal(c.cycle, 0);
+});
+t('toma única: el último toque un poco tarde no agrega compases; uno después de la barra sí', () => {
+  const late = take({ times: [0, 1000, 15 * 125 + 70], steps: seq(3) });
+  assert.deepEqual(posOf(late), [0, 8, 15]); assert.equal(late.bars, 1);
+  const two = R.analyzeTake({ times: [0, 1000, 2000, 31 * 125 + 70], beatMs: 500, bars: 2, multi: false, steps: seq(4), hand: 4, strings: 6 });
+  assert.deepEqual(posOf(two), [0, 8, 16, 31]); assert.equal(two.bars, 2);
+  const next = take({ times: [0, 1000, 2010], steps: seq(3) });
+  assert.deepEqual(posOf(next), [0, 8, 16]); assert.equal(next.bars, 2);
+});
+
 console.log(n + ' pruebas de riffs pasaron');

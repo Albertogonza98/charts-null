@@ -118,10 +118,12 @@ const PREF = 'cn-riffed';
 function loadPrefs() {
   let p = {};
   try { p = JSON.parse(localStorage.getItem(PREF)) || {}; } catch (e) { p = {}; }
-  return { fb: ['guia', 'escrito', 'nada'].includes(p.fb) ? p.fb : 'guia', multi: p.multi !== false, click: p.click !== false, loop: p.loop !== false, mix: ['both', 'harm', 'orig'].includes(p.mix) ? p.mix : 'both', back: p.back !== false };
+  return { fb: ['guia', 'escrito', 'nada'].includes(p.fb) ? p.fb : 'guia', multi: p.multi !== false, click: p.click !== false, loop: p.loop !== false, mix: ['both', 'harm', 'orig'].includes(p.mix) ? p.mix : 'both', back: p.back !== false,
+    cal: Number.isFinite(p.cal) && Math.abs(p.cal) <= 500 ? Math.round(p.cal) : null }; // cal: el retraso de este aparato en ms (null: sin calibrar)
 }
+const TIEMSG = ' Ojo: hubo vueltas distintas y nada dice cuál es la buena; usé la primera. Con tres vueltas o más sí se puede comparar.';
 const TAPTXT = 'Aquí se toca el ritmo', MAXMSG = 'Este riff ya tiene el máximo de pisadas para su duración.', COLMSG = 'Este riff ya llegó al máximo de columnas. Quita huecos para seguir.';
-const COUNT = 4, MAXBARS = 8, MAXPASS = 12;
+const COUNT = 4, MAXBARS = 8, MAXPASS = 12, CALBEATS = 8;
 let ED = null, clip = null; // el editor abierto; lo copiado (sirve entre riffs)
 export const riffEditorOpen = () => (ED ? ED.id : null);
 export function closeRiffEditor() { if (ED) ED.close(); }
@@ -176,6 +178,11 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
     <label>El riff dura <select id="re-bars"><option>1</option><option>2</option><option>4</option><option>8</option></select> compases</label>
     <label>Al tocar suena <select id="re-fb"><option value="guia">una nota guía</option><option value="escrito">lo que está escrito</option><option value="nada">nada</option></select></label>
     <label><input type="checkbox" id="re-multi"> Seguir grabando repeticiones</label>
+  </div>
+  <div class="ctl">
+    <button type="button" id="re-cal">Calibrar este aparato</button>
+    <button type="button" id="re-cal0">Quitar calibración</button>
+    <label id="re-calv"></label>
   </div>
   <div class="ctl dro">
     <label>Qué se graba <select id="re-trk"></select></label>
@@ -279,7 +286,7 @@ ${drum ? `<p class="help foot">Paso 1: elige el tipo de golpe y toca la casilla 
   const harmOut = () => (R.harm.iv === 'no' ? null : { iv: R.harm.iv, root: R.harm.root, scale: R.harm.scale });
   const fields = () => ({ steps: JSON.stringify(R.steps), notes: JSON.stringify(RF.cellsToNotes(R.cells)), bars: JSON.stringify(R.bars), div: JSON.stringify(R.div), tuning: JSON.stringify(R.tuning), harm: JSON.stringify(harmOut()), alts: JSON.stringify(R.alts.length ? R.alts : null) });
   // La toma y la vuelta elegida van en el estado: si no, tras deshacer una grabación, corregir una pisada la volvería a aplicar.
-  const state = () => JSON.stringify({ steps: R.steps, cells: R.cells, bars: R.bars, div: R.div, tuning: R.tuning, harm: R.harm, alts: R.alts, auto: R.auto, hand: R.hand, take: R.take, pick: R.pick });
+  const state = () => JSON.stringify({ steps: R.steps, cells: R.cells, bars: R.bars, div: R.div, tuning: R.tuning, harm: R.harm, alts: R.alts, auto: R.auto, hand: R.hand, take: R.take, pick: R.pick, grid: R.grid || 0, tsig: R.tsig || '' });
   let saved = fields(), last = state();
   const undoStack = [];
   // Mientras el resultado sea las pisadas puestas en orden, una por tiempo, se recuerda ese ritmo: así, al cambiar una pisada
@@ -291,8 +298,11 @@ ${drum ? `<p class="help foot">Paso 1: elige el tipo de golpe y toca la casilla 
     const times = RF.stepsRhythm(R.steps, R.cells, R.tuning.length);
     link = times ? { times, sig: sig() } : null;
   }
+  // La toma sigue "viva" mientras el resultado sea tal cual lo que dio su análisis. En cuanto se corrige a mano en el paso 3,
+  // nada vuelve a aplicar la toma por su cuenta: si no, cambiar una pisada borraría esas correcciones.
+  const live = () => !!R.take && sig() === R.tsig;
   function follow() {
-    if (R.take || !link || link.sig !== sig()) return;
+    if (live() || !link || link.sig !== sig()) return;
     R.cells = RF.placeSteps(R.steps, link.times, R.tuning.length); link.sig = sig();
     if (RF.stepCount(R.steps) > link.times.length) say('La pisada nueva todavía no tiene tiempo: graba el ritmo otra vez, o ponla a mano en el paso 3.');
   }
@@ -422,12 +432,22 @@ ${drum ? `<p class="help foot">Paso 1: elige el tipo de golpe y toca la casilla 
         : 'Cada toque es un golpe de ' + rowName(R.tuning, trk) + ' (' + RF.HITS[trkHit()] + '; el tipo se elige en el paso 1). Lo que esa pieza ya tenía se reemplaza; las demás piezas no cambian.';
     }
     if (!rec) $('tapz').textContent = TAPTXT;
+    $('calv').textContent = P.cal == null ? 'Sin calibrar. Si lo grabado te queda corrido una casilla, calibra: es una vez por aparato.' : P.cal === 0 ? 'Calibrado: este aparato no trae retraso.' : 'Calibrado: tus toques llegan ' + Math.abs(P.cal) + ' ms ' + (P.cal > 0 ? 'tarde' : 'antes') + ' y ya se descuenta.';
+    $('cal0').hidden = P.cal == null;
     $('hiv').innerHTML = Object.entries(RF.HIV).map(([k, v]) => `<option value="${esc(k)}"${k === R.harm.iv ? ' selected' : ''}>${esc(v[0])}</option>`).join('');
     $('hroot').innerHTML = RF.ROOTS.map((r) => `<option${r === R.harm.root ? ' selected' : ''}>${esc(r)}</option>`).join('');
     $('hscale').innerHTML = Object.entries(RF.SCALES).map(([k, v]) => `<option value="${esc(k)}"${k === R.harm.scale ? ' selected' : ''}>${esc(v[0])}</option>`).join('');
     $('hmix').value = P.mix;
   }
 
+  // Después de cambiar una pisada: el resultado la sigue. Con la toma viva se vuelve a analizar (regresa true: ya se dibujó
+  // todo); con el resultado corregido a mano, la pisada cambia en su lugar si el resultado sigue siendo las pisadas en orden.
+  function stepsChanged() {
+    const mine = !!R.take && R.take.s == null; // la toma fue de las pisadas, no de una pieza sola
+    if (mine && live() && analyze(R.pick, true)) return true;
+    if (mine && !live() && (!link || link.sig !== sig())) say('El resultado ya lo corregiste a mano y ya no va pisada por pisada: este cambio ponlo también en el paso 3.');
+    follow(); return false;
+  }
   // El tipo de golpe elegido, para la pieza que se graba sola: abierto solo existe en el hi-hat.
   const trkHit = () => (brush === 4 && R.tuning[trk] !== 'HH' ? 1 : brush);
 
@@ -455,8 +475,7 @@ ${drum ? `<p class="help foot">Paso 1: elige el tipo de golpe y toca la casilla 
       if (v == null) delete R.cells[k]; else R.cells[k] = v;
     }
     if (v != null) hit(cur.s, v);
-    if (cur.g === 's' && R.take && R.take.s == null && analyze(R.pick, true)) return; // el resultado sigue a las pisadas corregidas (si la toma fue de las pisadas y no de una pieza sola)
-    if (cur.g === 's') follow();
+    if (cur.g === 's' && stepsChanged()) return;
     done(); controls(); render();
   }
   function digit(d) {
@@ -517,26 +536,27 @@ ${drum ? `<p class="help foot">Paso 1: elige el tipo de golpe y toca la casilla 
     stop(); if (!ensureAc()) return;
     const at0 = ac.currentTime + 0.15, beat = T.beatMs / 1000, end = Math.max(...T.times) / 1000 + beat;
     for (let b = 0; b * beat <= end; b++) takeNodes.push(clickAt(at0 + b * beat, b % 4 === 0, 0.45));
-    T.times.forEach((ms) => takeNodes.push(guideAt(at0 + Math.max(0, ms) / 1000, 0.5)));
+    T.times.forEach((ms) => takeNodes.push(guideAt(at0 + Math.max(0, ms - (P.cal || 0)) / 1000, 0.5)));
     $('ptake').textContent = '■ Parar'; takeTimer = setTimeout(stopTake, (end + 0.4) * 1000);
   }
 
   // ---------- grabar: solo se guarda el momento de cada toque ----------
-  async function recStart() {
-    const ord = order(), one = drum && trk >= 0;
-    if (!one && !ord.length) return say(drum ? 'Primero escribe los golpes en el paso 1, o elige una pieza en "Qué se graba" para grabarla sola.' : 'Primero escribe las pisadas en el paso 1.');
+  async function recStart(calib) {
+    const ord = order(), one = !calib && drum && trk >= 0;
+    if (!calib && !one && !ord.length) return say(drum ? 'Primero escribe los golpes en el paso 1, o elige una pieza en "Qué se graba" para grabarla sola.' : 'Primero escribe las pisadas en el paso 1.');
     stop();
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     ensureAc();
     if (ac && ac.state !== 'running') await Promise.race([ac.resume().catch(() => {}), new Promise((r) => setTimeout(r, 300))]);
     if (closed || rec) return;
     const beat = 60 / R.tempo, lead = 0.25, lat = ac ? ac.outputLatency || ac.baseLatency || 0 : 0;
-    rec = { ord, beat, lat, sx: beat * 250, multi: P.multi, L: R.bars * 16 * beat * 250, a0: ac ? ac.currentTime + lead : 0, p0: performance.now() + (lead + lat) * 1000, zero: 0, next: 0, times: [], k: 0, c: 0, txt: '', timer: 0, lost: !acOn(), clock: {}, trk: one ? trk : -1, v: one ? trkHit() : 0, back: null, nc: 0, n16: R.bars * 16 };
+    rec = { ord, beat, lat, sx: beat * 250, multi: P.multi, L: R.bars * 16 * beat * 250, a0: ac ? ac.currentTime + lead : 0, p0: performance.now() + (lead + lat) * 1000, zero: 0, next: 0, times: [], k: 0, c: 0, txt: '', timer: 0, lost: !acOn(), clock: {}, trk: one ? trk : -1, v: one ? trkHit() : 0, back: null, nc: 0, n16: R.bars * 16, calib: !!calib, cal: calib ? 0 : P.cal || 0 };
+    if (calib) rec.multi = false;
     // Una pieza sola: mientras se graba suenan las demás como ya están en el resultado, en vuelta.
     if (one && P.back) { const B = {}; RF.cellsToNotes(R.cells).forEach((q) => { if (q.s !== trk && q.s < R.tuning.length && q.p < rec.n16) (B[q.p] = B[q.p] || []).push([R.tuning[q.s], q.f]); }); if (Object.keys(B).length) rec.back = B; }
     rec.zero = rec.p0 + COUNT * beat * 1000;
     rec.timer = setInterval(recTick, 40);
-    root.classList.add('rec'); $('rec').textContent = 'Terminar';
+    root.classList.add('rec'); $('rec').textContent = calib ? 'Cancelar' : 'Terminar';
     recTick();
   }
   // Cada 40 ms: programa el clic por adelantado en el reloj del audio y pone el texto de la zona. Aquí no se analiza nada.
@@ -556,12 +576,15 @@ ${drum ? `<p class="help foot">Paso 1: elige el tipo de golpe y toca la casilla 
     let txt;
     if (b < 0) txt = 'Prepárate';
     else if (b < COUNT) txt = 'Cuenta: ' + (b + 1);
-    else if (rec.multi) {
+    else if (rec.calib) {
+      if (b >= COUNT + CALBEATS + 1) return recEnd(); // los tiempos a tocar y uno de margen
+      txt = `Toca junto con el clic: ${Math.min(n, CALBEATS)} de ${CALBEATS}`;
+    } else if (rec.multi) {
       const k = Math.floor((rel + rec.sx / 2) / rec.L);
       if (k >= MAXPASS) return recEnd();
       txt = `Vuelta ${k + 1} · toques grabados: ${n}`;
     } else {
-      if (n && rel - rec.times[n - 1] > 4 * rec.beat * 1000) return recEnd(); // una toma: acaba tras un compás sin toques
+      if (n && rel - rec.times[n - 1] > 6 * rec.beat * 1000) return recEnd(); // una toma: acaba tras compás y medio sin toques (un silencio de un compás entero no la corta)
       if (b >= COUNT + 4 * MAXBARS) return recEnd();
       txt = `Toques grabados: ${n}`;
     }
@@ -571,7 +594,9 @@ ${drum ? `<p class="help foot">Paso 1: elige el tipo de golpe y toca la casilla 
     if (!rec) return;
     if (!acOn()) ensureAc(); // un toque es un gesto del usuario: es cuando el navegador sí deja reactivar el audio
     const t0 = performance.now(), t = ts > 0 && Math.abs(ts - t0) < 500 ? ts : t0, rel = t - rec.zero; // el momento del toque, no el de cuando se atendió
-    if (rel < -rec.sx / 2) return say('Espera a que termine la cuenta de 4.');
+    if (rec.calib) { if (rel < -rec.beat * 500) return say('Espera a que termine la cuenta de 4.'); rec.times.push(rel); const zc = $('tapz'); zc.classList.add('tapped'); setTimeout(() => zc.classList.remove('tapped'), 80); return; }
+    // Un primer toque algo adelantado sí cuenta (cae en el primer tiempo); solo se rechaza el que viene una casilla entera antes.
+    if (rel - rec.cal < -rec.sx) return say('Espera a que termine la cuenta de 4.');
     if (rec.trk >= 0) { if (P.fb !== 'nada') hit(rec.trk, rec.v); } // una pieza sola: suena esa pieza
     else if (P.fb === 'guia') { if (acOn()) guideAt(ac.currentTime); }
     else if (P.fb === 'escrito') {
@@ -588,33 +613,41 @@ ${drum ? `<p class="help foot">Paso 1: elige el tipo de golpe y toca la casilla 
     root.classList.remove('rec');
     if (closed) return;
     $('rec').textContent = '● Grabar ritmo'; $('tapz').textContent = TAPTXT;
+    if (r.calib) {
+      if (cancel) return say('Calibración cancelada; no se cambió nada.');
+      const c = RF.calibrate(r.times, r.beat * 1000);
+      if (c == null) return say('No se pudo calibrar: toca los ' + CALBEATS + ' tiempos junto con el clic, parejo, e inténtalo otra vez.');
+      P.cal = c; savePrefs(); controls();
+      return say(c === 0 ? 'Listo: este aparato no trae retraso.' : 'Listo: en este aparato tus toques llegan ' + Math.abs(c) + ' ms ' + (c > 0 ? 'tarde' : 'antes') + '. Ya se descuenta en cada grabación.');
+    }
     if (cancel) return say('Grabación cancelada; no se cambió nada.');
     if (!r.times.length) return say('No hubo toques; no se cambió nada.');
     R.take = { times: r.times.map(Math.round), beatMs: r.beat * 1000 };
     if (r.trk >= 0) { R.take.s = r.trk; R.take.v = r.v; }
+    R.grid = 0; // toma nueva: la cuadrícula se vuelve a elegir sola
     analyze();
   }
   // El análisis de la toma está en riff.js; aquí solo se aplica su resultado.
   function analyze(pick, quiet) {
     const T = R.take; if (!T) return false;
     if (T.s != null) { // la toma fue de una pieza sola (batería): solo cambia esa pieza
-      const one = RF.analyzeTrack({ times: T.times, beatMs: T.beatMs, bars: R.bars, multi: P.multi, pick, s: T.s, v: T.v, cells: R.cells, strings: R.tuning.length });
+      const one = RF.analyzeTrack({ times: T.times, beatMs: T.beatMs, bars: R.bars, multi: P.multi, pick, s: T.s, v: T.v, cells: R.cells, strings: R.tuning.length, cal: P.cal || 0, grid: R.grid || 0 });
       if (!one) return false;
-      R.cells = one.cells; R.bars = one.bars; R.div = one.div; R.passes = one.passes; R.best = one.best; R.pick = one.pick; R.log = { off: one.off };
+      R.cells = one.cells; R.tsig = sig(); R.bars = one.bars; R.div = R.grid === 16 ? 16 : one.div; R.passes = one.passes; R.best = one.best; R.pick = one.pick; R.log = { off: one.off };
       if (!quiet) { cur.g = 't'; cur.p = 0; cur.s = T.s; }
       done(); controls(); render();
-      if (!quiet) say((P.multi && one.passes.length > 1 ? 'Listo: de ' + one.passes.length + ' vueltas usé la ' + (one.pick + 1) + (one.pick === one.best ? ', la más parecida a las demás' : '') + '. ' : 'Listo. ') + rowName(R.tuning, T.s) + ' quedó con ' + one.used + (one.used === 1 ? ' golpe' : ' golpes') + '; las demás piezas no cambiaron.');
+      if (!quiet) say((P.multi && one.passes.length > 1 ? 'Listo: de ' + one.passes.length + ' vueltas usé la ' + (one.pick + 1) + (one.pick === one.best ? ', la más parecida a las demás' : '') + '. ' : 'Listo. ') + rowName(R.tuning, T.s) + ' quedó con ' + one.used + (one.used === 1 ? ' golpe' : ' golpes') + '; las demás piezas no cambiaron.' + (one.tie ? TIEMSG : ''));
       return true;
     }
-    const a = RF.analyzeTake({ times: T.times, beatMs: T.beatMs, bars: R.bars, multi: P.multi, pick, steps: R.steps, hand: R.hand, strings: R.tuning.length });
+    const a = RF.analyzeTake({ times: T.times, beatMs: T.beatMs, bars: R.bars, multi: P.multi, pick, steps: R.steps, hand: R.hand, strings: R.tuning.length, cal: P.cal || 0, grid: R.grid || 0 });
     if (!a) return false;
-    R.steps = a.steps; R.hand = a.hand; R.cells = a.cells; R.bars = a.bars; R.div = a.div; R.passes = a.passes; R.best = a.best; R.pick = a.pick; R.log = { off: a.off };
+    R.steps = a.steps; R.hand = a.hand; R.cells = a.cells; R.tsig = sig(); R.bars = a.bars; R.div = R.grid === 16 ? 16 : a.div; R.passes = a.passes; R.best = a.best; R.pick = a.pick; R.log = { off: a.off };
     if (!quiet) { cur.g = 't'; cur.p = 0; }
     done(); controls(); render();
     if (quiet) return true;
     say((P.multi && a.passes.length > 1 ? 'Listo: de ' + a.passes.length + ' vueltas usé la ' + (a.pick + 1) + (a.pick === a.best ? ', la más parecida a las demás' : '') + '.' : 'Listo.')
       + ' El riff quedó con ' + a.used + ' notas'
-      + (a.extra ? '; había ' + a.written + ' pisadas escritas y agregué ' + a.extra + ' repitiendo la última.' : a.used < a.written ? '; se usaron las primeras ' + a.used + ' de tus ' + a.written + ' pisadas.' : '.'));
+      + (a.cycle ? '; tocaste el riff ' + a.cycle + ' veces seguidas, así que repetí las ' + a.written + ' pisadas en orden.' : a.extra ? '; había ' + a.written + ' pisadas escritas y agregué ' + a.extra + ' repitiendo la última.' : a.used < a.written ? '; se usaron las primeras ' + a.used + ' de tus ' + a.written + ' pisadas.' : '.') + (pick == null && a.tie ? TIEMSG : ''));
     return true;
   }
 
@@ -623,8 +656,7 @@ ${drum ? `<p class="help foot">Paso 1: elige el tipo de golpe y toca la casilla 
     while (R.steps.length && !Object.keys(R.steps[R.steps.length - 1]).length) R.steps.pop();
     R.hand = R.steps.length; lastKey = '';
     if (sel && sel.g === 's') { if (sel.a >= R.steps.length) sel = null; else sel.b = Math.min(sel.b, R.steps.length - 1); }
-    if (R.take && R.take.s == null && analyze(R.pick, true)) return;
-    follow();
+    if (stepsChanged()) return;
     done(); controls(); render();
   }
   function stepOp(op) {
@@ -793,7 +825,9 @@ ${drum ? `<p class="help foot">Paso 1: elige el tipo de golpe y toca la casilla 
     else if (drum) { brush = +b.dataset.f; $('pad').innerHTML = padHTML(); } // solo elige el tipo: se pone al tocar una casilla
     else { lastKey = ''; setFret(+b.dataset.f); } });
   $('tapz').addEventListener('pointerdown', (e) => { e.preventDefault(); if (rec) tap(e.timeStamp); else say('Primero dale a "Grabar ritmo".'); });
-  $('rec').onclick = () => (rec ? recEnd() : recStart());
+  $('rec').onclick = () => (rec ? recEnd(rec.calib) : recStart());
+  $('cal').onclick = () => { if (!rec) recStart(true); };
+  $('cal0').onclick = () => { if (rec) return; P.cal = null; savePrefs(); controls(); say('Calibración quitada: las grabaciones ya no descuentan nada.'); };
   // Batería: la pieza que se graba sola, si suenan las demás, y llenarla con un patrón sin grabar.
   $('trk').onchange = (e) => { if (rec) { controls(); return; } const v = e.target.value === '' ? -1 : +e.target.value; trk = Number.isInteger(v) && v >= 0 && v < R.tuning.length ? v : -1; controls(); };
   $('back').onchange = (e) => { if (rec) { e.target.checked = P.back; return; } P.back = e.target.checked; savePrefs(); };
@@ -837,7 +871,7 @@ ${drum ? `<p class="help foot">Paso 1: elige el tipo de golpe y toca la casilla 
   $('shl').onclick = () => nudge(-1); $('shr').onclick = () => nudge(1);
   $('sh0').onclick = () => { const ps = Object.keys(R.cells).map((k) => +k.split(',')[0]); if (ps.length) shift(-Math.min(...ps)); };
   $('fb').onchange = (e) => { P.fb = e.target.value; savePrefs(); };
-  $('multi').onchange = (e) => { if (rec) { e.target.checked = P.multi; return; } P.multi = e.target.checked; savePrefs(); if (!analyze()) render(); };
+  $('multi').onchange = (e) => { if (rec) { e.target.checked = P.multi; return; } P.multi = e.target.checked; savePrefs(); if (!(live() && analyze())) render(); };
   $('click').onchange = (e) => { P.click = e.target.checked; savePrefs(); };
   $('loop').onchange = (e) => { P.loop = e.target.checked; savePrefs(); };
   $('ptake').onclick = () => playTake();
@@ -848,7 +882,7 @@ ${drum ? `<p class="help foot">Paso 1: elige el tipo de golpe y toca la casilla 
     const v = +e.target.value; if (!RF.BARS.includes(v)) return;
     if (playing) stop();
     R.bars = v;
-    if (P.multi && analyze()) return;
+    if (P.multi && live() && analyze()) return;
     // las notas que quedan fuera de la nueva duración se quitan (se pueden regresar con deshacer)
     let cut = 0; for (const k of Object.keys(R.cells)) if (+k.split(',')[0] >= v * 16) { delete R.cells[k]; cut++; }
     done(); render();
@@ -862,6 +896,12 @@ ${drum ? `<p class="help foot">Paso 1: elige el tipo de golpe y toca la casilla 
   };
   $('div').onchange = (e) => {
     const d = +e.target.value;
+    // Con la toma viva, cambiar las casillas vuelve a acomodar la toma en esa cuadrícula (corcheas o semicorcheas).
+    if (!rec && live() && (d === 8 || d === 16)) {
+      const was = R.grid; R.grid = d;
+      if (analyze(R.pick, true)) return say(d === 8 ? 'La toma se volvió a acomodar en corcheas.' : 'La toma se volvió a acomodar en semicorcheas.');
+      R.grid = was;
+    }
     if (d === 8 && Object.keys(R.cells).some((k) => +k.split(',')[0] % 2)) { e.target.value = 16; return say('Hay notas en semicorcheas; bórralas antes de pasar a 8 casillas.'); }
     R.div = d === 16 ? 16 : 8; sel = null; done(); render();
   };

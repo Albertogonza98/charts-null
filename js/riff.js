@@ -172,61 +172,102 @@ const filled = (steps) => steps.map((s, i) => (Object.keys(s).length ? i : -1)).
 // De los toques grabados (ms desde el primer tiempo) y las pisadas escritas sale el riff con tiempo.
 // steps se corta primero a `hand` (las escritas a mano): las que agregó un análisis anterior no cuentan.
 // multi: la toma son varias vueltas del riff y se usa la más parecida a las demás (o la que diga pick).
-// Los toques de una toma, ya en casillas: {passes, best, use, taps, off}. Lo comparten el riff entero y la pista sola de batería.
-function takePasses(raw, beatMs, bars, multi, pick) {
-  const sx = beatMs / 4;
+// El retraso de un aparato: los toques dados sobre el clic (ms desde un tiempo cualquiera) dicen cuánto llegan tarde, o antes,
+// en promedio. Es lo que el aparato tarda entre el toque y el sonido más la costumbre de quien toca; se resta de cada toma.
+// null si son muy pocos toques o si no iban con el clic.
+const calOf = (v) => (Number.isFinite(v) && Math.abs(v) <= 500 ? v : 0);
+export function calibrate(times, beatMs) {
+  const ts = Array.isArray(times) ? times.filter(Number.isFinite) : [];
+  if (ts.length < 6 || !(beatMs > 0)) return null;
+  let C = 0, S = 0;
+  ts.forEach((t) => { const a = 2 * Math.PI * t / beatMs; C += Math.cos(a); S += Math.sin(a); });
+  if (Math.hypot(C, S) / ts.length < 0.8) return null;
+  return calOf(Math.round(Math.atan2(S, C) / (2 * Math.PI) * beatMs)) || 0;
+}
+// ¿La toma necesita semicorcheas, o es de corcheas tocadas chuecas? Un toque que cae más cerca de una semicorchea impar que
+// de una corchea cuenta a favor de las semicorcheas, y cuenta más mientras más limpio toca quien grabó (su error se mide en
+// la misma toma). Tiene que juntarse más de FINE por toque: uno que apenas pasó de la mitad no basta, uno claro entre ocho sí.
+const FINE = 0.3, MINJ = 0.0064; // MINJ: error mínimo que se le supone a cualquiera, en casillas al cuadrado (0.08 de casilla)
+function fineGrid(times, sx) {
+  let sse = 0; const far = [];
+  times.forEach((t) => { const v = t / sx, r = v - Math.round(v), d8 = Math.abs(v - 2 * Math.round(v / 2)); sse += r * r; if (d8 > 0.5) far.push(d8); });
+  // Dos toques seguidos que caerían en la misma corchea son dos notas juntas: eso solo cabe en semicorcheas.
+  if (times.some((t, i) => i > 0 && Math.round(t / (2 * sx)) === Math.round(times[i - 1] / (2 * sx)))) return true;
+  const s2 = Math.max(sse / times.length, MINJ);
+  return far.reduce((acc, d8) => acc + (2 * d8 - 1) / (2 * s2), 0) > FINE * times.length;
+}
+// Los toques de una toma, ya en casillas: {passes, best, use, taps, off, tie, coarse}. Lo comparten el riff entero y la pista
+// sola de batería. cal: el retraso calibrado del aparato; grid: 8 o 16 para forzar la cuadrícula (si no, se elige sola);
+// want: cuántos toques se esperaban (las pisadas escritas), para desempatar entre vueltas.
+function takePasses(raw, beatMs, bars, multi, pick, { cal, grid, want } = {}) {
+  const sx = beatMs / 4, c0 = calOf(cal), base = raw.map((t) => t - c0);
   // 1. Desfase parejo: si casi todos los toques caen igual de tarde (o antes) respecto a la cuadrícula, se compensa.
   let C = 0, S = 0;
-  raw.forEach((t) => { const a = 2 * Math.PI * (((t % sx) + sx) % sx) / sx; C += Math.cos(a); S += Math.sin(a); });
-  const off = raw.length >= 4 && Math.hypot(C, S) / raw.length > 0.5 ? Math.atan2(S, C) / (2 * Math.PI) * sx : 0;
-  const times = raw.map((t) => t - off);
-  // 2. Cada vuelta del riff por separado, a casillas.
+  base.forEach((t) => { const a = 2 * Math.PI * (((t % sx) + sx) % sx) / sx; C += Math.cos(a); S += Math.sin(a); });
+  const off = base.length >= 4 && Math.hypot(C, S) / base.length > 0.5 ? Math.atan2(S, C) / (2 * Math.PI) * sx : 0;
+  const times = base.map((t) => t - off);
+  // 2. La cuadrícula: corcheas, salvo que la toma pida semicorcheas. Así un error normal de dedo no brinca de casilla.
+  const coarse = grid === 8 ? true : grid === 16 ? false : !fineGrid(times, sx), g = coarse ? 2 : 1;
+  const cellsOf = (ts) => quantize(ts, sx * g).map((x) => x * g);
+  // 3. Cada vuelta del riff por separado, a casillas.
   let passes;
   if (multi) {
-    const L = bars * 16, by = new Map();
+    const L = bars * 16, by = new Map(), half = sx * g / 2;
     // Un primer toque adelantado (antes de media casilla) es de la primera vuelta, no de una vuelta anterior.
-    times.forEach((t) => { const k = Math.max(0, Math.floor((t + sx / 2) / (L * sx))); if (!by.has(k)) by.set(k, []); by.get(k).push(t - k * L * sx); });
-    const all = [...by.entries()].sort((x, y) => x[0] - y[0]).map((e) => quantize(e[1], sx).filter((q) => q < L));
+    times.forEach((t) => { const k = Math.max(0, Math.floor((t + half) / (L * sx))); if (!by.has(k)) by.set(k, []); by.get(k).push(t - k * L * sx); });
+    const all = [...by.entries()].sort((x, y) => x[0] - y[0]).map((e) => cellsOf(e[1]).filter((q) => q < L));
     const med = median(all.map((x) => x.length));
     passes = all.filter((x) => x.length >= Math.max(2, med * 0.6)); // fuera las vueltas a medias, como el último toque suelto
     if (!passes.length) passes = all;
-  } else passes = [quantize(times, sx).filter((q) => q < MAXBARS * 16)];
-  // 3. Se usa la vuelta más parecida a las demás (no un promedio), o la que se elija a mano.
+  } else {
+    const one = cellsOf(times), L = bars * 16, n = one.length;
+    // El último toque dado antes de la barra final pero redondeado después de ella se queda en la última casilla: un error
+    // de dedo no le agrega compases al riff. Uno dado ya después de la barra sí cuenta como del compás siguiente.
+    if (n && one[n - 1] === L && times[n - 1] / sx < L && (n < 2 || one[n - 2] < L - 1)) one[n - 1] = L - 1;
+    passes = [one.filter((q) => q < MAXBARS * 16)];
+  }
+  // 4. Se usa la vuelta más parecida a las demás (no un promedio), o la que se elija a mano. Si empatan (con dos vueltas
+  // siempre empatan), va primero la que trae tantos toques como se esperaban, y luego la que se tocó antes.
   const dist = (x, y) => { const X = new Set(x), Y = new Set(y); let d = 0; X.forEach((q) => { if (!Y.has(q)) d++; }); Y.forEach((q) => { if (!X.has(q)) d++; }); return d; };
-  let best = 0, bestD = Infinity;
-  passes.forEach((x, i) => { const d = passes.reduce((acc, y) => acc + dist(x, y), 0); if (d < bestD) { bestD = d; best = i; } });
+  const ds = passes.map((x) => passes.reduce((acc, y) => acc + dist(x, y), 0)), ok = (i) => (want > 0 && passes[i].length === want ? 0 : 1);
+  let best = 0;
+  passes.forEach((x, i) => { if (ds[i] < ds[best] || (ds[i] === ds[best] && ok(i) < ok(best))) best = i; });
+  // tie: otra vuelta distinta quedó igual de bien y nada las separa; la elección fue por orden.
+  const tie = passes.some((x, i) => i !== best && ds[i] === ds[best] && ok(i) === ok(best) && dist(x, passes[best]) > 0);
   const use = pick != null && passes[pick] ? pick : best;
-  return { passes, best, use, taps: passes[use], off };
+  return { passes, best, use, taps: passes[use], off, tie, coarse };
 }
-export function analyzeTake({ times: raw, beatMs, bars, multi, pick, steps: given, hand, strings }) {
+export function analyzeTake({ times: raw, beatMs, bars, multi, pick, steps: given, hand, strings, cal, grid }) {
   if (!Array.isArray(raw) || !raw.length || !(beatMs > 0)) return null;
   const steps = (given || []).map((x) => ({ ...x }));
   if (!(hand >= 0) || hand > steps.length) hand = steps.length;
   steps.length = hand;
   const N = filled(steps).length; if (!N) return null;
-  const { passes, best, use, taps, off } = takePasses(raw, beatMs, bars, multi, pick);
-  // 4. Más toques que pisadas escritas: las que faltan se agregan repitiendo la última.
+  const { passes, best, use, taps, off, tie } = takePasses(raw, beatMs, bars, multi, pick, { cal, grid, want: N });
+  // 5. Más toques que pisadas escritas: las que faltan se agregan repitiendo la última. Si los toques son exactamente el doble
+  // (o el triple...) de las pisadas, se tocó el riff varias veces: entonces se repiten las pisadas en orden.
   // Sin pasar del máximo de columnas: lo que no cabe se queda sin pisada, en vez de que la limpieza al leer corte otras.
-  const extra = Math.min(Math.max(0, MAXCOLS - steps.length), Math.max(0, taps.length - N)), last = steps[filled(steps)[N - 1]];
-  for (let i = 0; i < extra; i++) steps.push({ ...last });
+  const extra = Math.min(Math.max(0, MAXCOLS - steps.length), Math.max(0, taps.length - N)), first = filled(steps), last = steps[first[N - 1]];
+  const cycle = N >= 2 && taps.length > N && taps.length % N === 0 ? taps.length / N : 0;
+  for (let i = 0; i < extra; i++) steps.push({ ...(cycle ? steps[first[i % N]] : last) });
   const ord = filled(steps), cells = {};
   taps.forEach((pos, j) => { const st = steps[ord[j]]; for (const k in st) if (+k < strings) cells[pos + ',' + k] = st[k]; });
   let nb = bars;
   if (!multi && taps.length) { const need = Math.ceil((taps[taps.length - 1] + 1) / 16); nb = BARS.find((x) => x >= need) || 8; }
-  // la cuadrícula se elige sola: 16 casillas si algún toque cayó entre corcheas
-  return { steps, hand, cells, bars: nb, div: taps.some((x) => x % 2) ? 16 : 8, passes, best, pick: use, off: Math.round(off), extra, used: taps.length, written: N };
+  // la vista se elige sola: 16 casillas si algún toque quedó entre corcheas
+  return { steps, hand, cells, bars: nb, div: taps.some((x) => x % 2) ? 16 : 8, passes, best, pick: use, off: Math.round(off), extra, cycle, tie, used: taps.length, written: N };
 }
 
 // Batería, una pieza a la vez: los toques de la toma son los golpes de la pieza s (con el tipo v) y reemplazan solo lo que esa
 // pieza tenía; lo demás del ritmo queda igual. No usa las pisadas escritas: cada toque es un golpe. No acorta el ritmo.
-export function analyzeTrack({ times: raw, beatMs, bars, multi, pick, s, v, cells: given, strings }) {
+export function analyzeTrack({ times: raw, beatMs, bars, multi, pick, s, v, cells: given, strings, cal, grid }) {
   if (!Array.isArray(raw) || !raw.length || !(beatMs > 0) || !isInt(s) || s < 0 || !(s < strings) || !hitOk(v)) return null;
-  const { passes, best, use, taps, off } = takePasses(raw, beatMs, bars, multi, pick), cells = {};
+  const { passes, best, use, taps, off, tie } = takePasses(raw, beatMs, bars, multi, pick, { cal, grid }), cells = {};
   for (const k in given || {}) if (+k.split(',')[1] !== s) cells[k] = given[k];
   taps.forEach((pos) => { cells[pos + ',' + s] = v; });
   let nb = bars;
   if (!multi && taps.length) { const need = Math.ceil((taps[taps.length - 1] + 1) / 16); nb = Math.max(bars, BARS.find((x) => x >= need) || 8); }
-  return { cells, bars: nb, div: Object.keys(cells).some((k) => parseInt(k, 10) % 2) ? 16 : 8, passes, best, pick: use, off: Math.round(off), used: taps.length };
+  return { cells, bars: nb, div: Object.keys(cells).some((k) => parseInt(k, 10) % 2) ? 16 : 8, passes, best, pick: use, off: Math.round(off), tie, used: taps.length };
 }
 // Llena la pieza s con un patrón en todos los compases, sin grabar: 'q' negras, 'e' corcheas, 's' semicorcheas, 'b' los
 // tiempos 2 y 4, 'x' la vacía. Solo cambia esa pieza y regresa otra tabla; con un patrón o un golpe que no existe, la misma.

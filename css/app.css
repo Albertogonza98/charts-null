@@ -321,6 +321,7 @@ body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador
 .rf .nh.op::before{content:'o';left:50%;top:-7px;transform:translate(-50%,-50%);font-size:11px;color:var(--red)}
 .rfed.drum .nod{display:none}
 .rfed:not(.drum) .dro{display:none}
+.rfed [hidden]{display:none}
 /* batería: la partitura (un dibujo por compás; se escala al ancho) */
 .rf svg.ds{display:block;width:100%;height:auto;max-width:620px;color:var(--ink)}
 .rf svg.ds line{stroke:currentColor}
