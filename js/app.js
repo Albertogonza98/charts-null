@@ -430,7 +430,7 @@ function paintHarmony() {
   const key = song()?.key || 'C', secs = hsecs(), part = S.tab !== 'General', list = $('hlist');
   if (list) {
     const h = H.songHarmony(secs, key);
-    list.innerHTML = h.length ? h.map((x, i) => `<h3>${LET(i)} · ${esc(x.name || '—')}</h3>` + (x.bars.length ? x.bars.map((b) => `<button type="button" class="hrow${S.act.s === x.id && S.act.b === b.id ? ' on' : ''}" data-hb="${esc(x.id)}|${esc(b.id)}"><span class="hn">${esc(b.n)}</span><span>${b.items.length
+    list.innerHTML = h.length ? h.map((x, i) => `<h3>${LET(i)} · ${esc(x.name || '—')}</h3>` + (x.bars.length ? x.bars.map((b) => `<button type="button" class="hbar${S.act.s === x.id && S.act.b === b.id ? ' on' : ''}" data-hb="${esc(x.id)}|${esc(b.id)}"><span class="hn">${esc(b.n)}</span><span>${b.items.length
       ? b.items.map((it) => `<span class="hi1"><b>${esc(it.sym)}</b>${it.rom ? ' <small>' + esc(it.rom) + '</small>' : ''} <i>${esc(fnWords(it.sym, it.fn, key))}</i></span>`).join('') : '<i>vacío</i>'}</span></button>`).join('') : '<p>Sin compases.</p>')).join('') : '<p>Aún no hay secciones.</p>';
   }
   markActive();

@@ -216,4 +216,26 @@ t('dónde se pone un acorde sugerido', () => {
   assert.deepEqual(pp('a1', 'next', '<b>'), { why: 'Ese compás ya no existe' });            // solo se ponen acordes
 });
 
+t('revisión: un acorde que ya tiene su bajo escrito no se vuelve a ofrecer', () => {
+  assert.deepEqual(H.bassMoves({ key: 'C', active: 'Am/G', next: 'F' }), []);
+  assert.deepEqual(H.bassMoves({ key: 'C', active: 'C/B', next: 'Am' }), []);
+  assert.deepEqual(H.bassMoves({ key: 'C', active: 'Am', next: 'F' }).map((x) => x.sym).includes('Am/G'), true);   // control: desde Am sí se ofrece
+});
+t('revisión: un V7 no convierte la tónica en acorde de séptima', () => {
+  const s = (o) => H.nextChords({ next: null, chart: [], sev: false, ...o }).map((x) => x.sym);
+  assert.equal(s({ key: 'C', active: 'G7', chart: ['Am', 'F', 'G7'] })[0], 'C');
+  assert.equal(s({ key: 'C', active: 'G7', chart: ['Am', 'F', 'G7'], sev: true })[0], 'Cmaj7');
+  assert.equal(s({ key: 'G', active: 'D7', chart: ['D7'] })[0], 'G');
+  assert.equal(s({ key: 'E', active: 'A7', chart: ['A7'] }).includes('E7'), true);     // control: el blues sobre IV7 sigue dando I7
+  assert.equal(s({ key: 'E', active: 'B7', chart: ['E7#9', 'A7', 'B7'] })[0], 'E7#9'); // control: con el I7 en el chart, se reusa
+});
+t('revisión: los acordes sugeridos no usan Cb, Fb, E# ni B# como raíz, igual que la paleta del tono', () => {
+  assert.equal(H.degName('Db', 10), 'B'); assert.equal(H.degName('Ab', 8), 'E'); assert.equal(H.degName('Gb', 5), 'B'); assert.equal(H.degName('F#', 11), 'F');
+  assert.equal(H.degName('C', 10), 'Bb'); assert.equal(H.degName('E', 3), 'G');          // control: lo demás no cambia
+  for (const k of T.KEYS) for (const a of T.palette(k, false).map((x) => x.sym)) {
+    const rows = [...H.nextChords({ key: k, active: a, next: null, chart: [], sev: false }), ...H.bassMoves({ key: k, active: a, next: T.palette(k, false)[0].sym })];
+    for (const r of rows) { assert.ok(T.chord(r.sym), k + ' ' + a + ' -> ' + r.sym); assert.equal(/^(Cb|Fb|E#|B#)/.test(r.sym) || /\/(Cb|Fb|E#|B#)$/.test(r.sym), false, k + ' ' + a + ' -> ' + r.sym); assert.notEqual(r.sym, a); }
+  }
+});
+
 console.log(n + ' pruebas de armonía pasaron');

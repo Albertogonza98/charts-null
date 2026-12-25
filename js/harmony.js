@@ -14,7 +14,9 @@ export function spell(root, semis, steps, key) {
 }
 // Letra que le toca a cada grado cromático del tono: I, bII, II, bIII, III, IV, #IV, V, bVI, VI, bVII, VII.
 const DEG = [0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6];
-export const degName = (key, semis) => { const s = ((semis % 12) + 12) % 12; return spell(parseKey(key).root, s, DEG[s], key); };
+// Para nombrar un acorde o su bajo, Cb, Fb, E# y B# se escriben B, E, F y C, como en la paleta del tono: son los nombres que un guitarrista reconoce.
+const easy = (n, pc, key) => (/^(Cb|Fb|E#|B#)$/.test(n) ? nm(pc, key) : n);
+export const degName = (key, semis) => { const p = parseKey(key), s = ((semis % 12) + 12) % 12; return easy(spell(p.root, s, DEG[s], key), p.t + s, key); };
 
 // ---------- escalas ----------
 const SC = {
@@ -138,7 +140,7 @@ export function nextChords({ key, active, next, chart, sev }) {
   const p = parseKey(key), set = DIA[p.min ? 'min' : 'maj'], tonic = p.min ? 'min' : 'maj';
   const iv = (pcOf(c.r) - p.t + 12) % 12, tr = triad(c.q), dom = isDom(chordTones(active));
   const nc = chord(String(next || '')), list = (chart || []).map((s) => chord(String(s || ''))).filter(Boolean);
-  const blues = dom && !p.min && [0, 5, 7].includes(iv), pal7 = sev ? palette(p.root + (p.min ? 'm' : ''), true) : null;
+  const blues = dom && !p.min && (iv === 0 || iv === 5), pal7 = sev ? palette(p.root + (p.min ? 'm' : ''), true) : null;
   const rows = [], seen = new Set([iv + tr]);
   // Cómo se escribe el acorde sugerido: como ya está en el chart, si está; si no, según el contexto.
   const dress = (tiv, ty, role) => {
@@ -189,9 +191,10 @@ export function bassMoves({ key, active, next }) {
     const third = ct.ivs.includes(4) ? 4 : ct.labels.includes('b3') ? 3 : null;
     const fi = ct.labels.findIndex((l) => l === '5' || l === 'b5' || l === '#5'), fifth = fi >= 0 ? ct.ivs[fi] : null;
     const sev = ct.ivs.includes(10) ? 10 : ct.ivs.includes(11) ? 11 : qtype(c.q) === 'dim' && /7/.test(c.q) ? 9 : null;
-    if (third != null) push(base + '/' + spell(c.r, third, 2, key), 'bajo en la tercera', 'replace');
-    if (fifth != null) push(base + '/' + spell(c.r, fifth, 4, key), 'bajo en la quinta', 'replace');
-    if (sev != null) push(base + '/' + spell(c.r, sev, 6, key), 'bajo en la séptima', 'replace');
+    const tone = (iv, steps) => easy(spell(c.r, iv, steps, key), pcOf(c.r) + iv, key);
+    if (third != null) push(base + '/' + tone(third, 2), 'bajo en la tercera', 'replace');
+    if (fifth != null) push(base + '/' + tone(fifth, 4), 'bajo en la quinta', 'replace');
+    if (sev != null) push(base + '/' + tone(sev, 6), 'bajo en la séptima', 'replace');
   }
   const nc = chord(String(next || '')); if (!nc) return rows;
   const nt = chordTones(next), bA = pcOf(c.b || c.r), bN = pcOf(nc.b || nc.r); if (bA === bN) return rows;
@@ -206,8 +209,9 @@ export function bassMoves({ key, active, next }) {
     if (d) push(degName(key, d[0]) + TRI[d[1]] + '/' + nameOf(x), why, 'append');
   }
   // Bajo que baja por grado bajo el mismo acorde (Am - Am/G - F). Con séptima no: esa nota ya es una inversión o choca con ella.
+  // Tampoco si el acorde ya trae su bajo escrito: se ofrecería otra vez el mismo acorde.
   const fall = (pcOf(c.r) - bN + 12) % 12;
-  if (!up && fall >= 3 && fall <= 5 && !ct.ivs.includes(10) && !ct.ivs.includes(11)) {
+  if (!c.b && !up && fall >= 3 && fall <= 5 && !ct.ivs.includes(10) && !ct.ivs.includes(11)) {
     let x = (pcOf(c.r) + 11) % 12; while (!inScale(x)) x = (x + 11) % 12;
     push(base + '/' + nameOf(x), 'bajo que baja', 'append');
   }
