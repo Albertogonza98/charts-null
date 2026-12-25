@@ -111,6 +111,12 @@ export function plainFn(fn, target) {
   if (f === 'Fuera del tono') return 'no es del tono: color de paso';
   return f;
 }
+// La razón de una sugerencia, dicha sin palabras de teoría. Lo que no está en la lista se queda como viene.
+const WHY = { 'resuelve a la tónica': 'vuelve a casa', 'vuelve a la tónica': 'vuelve a casa', 'resolución rota': 'parece que vuelve a casa, pero sorprende',
+  'resuelve al relativo mayor': 'lleva al tono mayor vecino', 'resuelve': 'a donde empuja este acorde', 'resuelve una quinta abajo': 'a donde empuja este acorde',
+  'resuelve por semitono': 'resbala medio tono hacia abajo', 'subdominante': 'se aleja de casa', 'dominante': 'crea tensión para volver a casa',
+  'préstamo del modo menor': 'prestado del tono menor: color más oscuro' };
+export const plainWhy = (why) => { const w = String(why || ''); return w.startsWith('dominante secundaria hacia') ? 'tensión de paso hacia el acorde que ya sigue' : WHY[w] || w; };
 
 // ---------- qué puede seguir ----------
 const TRI = { maj: '', min: 'm', dim: 'dim', aug: 'aug' };

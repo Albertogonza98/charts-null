@@ -1,5 +1,6 @@
 // Charts Null · etapa 1: banda, invitaciones y chart general compartido en vivo.
 import * as T from './theory.js';
+import * as H from './harmony.js';
 import { toText, makePdf, parseText, setNums, count, repRange } from './export.js';
 import { makeStore, newId, DEFAULT_INSTRUMENTS, getField, setField } from './store.js';
 import { CONFIG } from './firebase-config.js';
@@ -399,8 +400,9 @@ function renderSide() {
     side.innerHTML = `<div class="box"><h2>Indicaciones de ${esc(S.tab)}</h2><p>Se agregan al compás activo.</p>
       <div class="chips dr">${chips.map((c) => `<button type="button" data-pchip="${esc(c)}">${esc(c)}</button>`).join('')}</div></div>
       <div class="box"><h2>Por revisar</h2><ul id="prv" class="plist"></ul></div>
-      <div class="box"><h2>Sin compás</h2><p>Notas de compases o secciones que se borraron en el General.</p><ul id="orph" class="plist"></ul></div>${tone}`;
-    paintPartSide();
+      <div class="box"><h2>Sin compás</h2><p>Notas de compases o secciones que se borraron en el General.</p><ul id="orph" class="plist"></ul></div>
+      <div class="box hbox" id="hact"></div>${tone}`;
+    paintPartSide(); paintHarmony();
     return;
   }
   side.innerHTML = `${tone}
@@ -409,7 +411,50 @@ function renderSide() {
     <div class="box"><h2>Indicaciones</h2><p>Se agregan a las notas de la sección activa.</p>
       <div class="chips dr">${T.DRUMS.map((d) => `<button type="button" data-drum="${esc(d)}">${esc(d.trim())}</button>`).join('')}</div></div>
     <div class="box"><h2>Revisión</h2><ul id="rev"></ul></div>
-    <div class="box"><h2>Armonía del chart</h2><div class="scroll"><table><thead><tr><th>Acorde</th><th>Grado</th><th>Función</th></tr></thead><tbody id="ana"></tbody></table></div></div>`;
+    <div class="box hbox" id="hact"></div>
+    <div class="box"><h2>Armonía en orden</h2><p class="hleg">El número romano dice en qué nota del tono nace el acorde: I es la primera, IV la cuarta, V la quinta.</p><div class="hlist" id="hlist"></div></div>`;
+  paintHarmony();
+}
+// ---------- armonía: la canción en orden y la explicación del compás activo ----------
+const hsecs = () => S.secs.map((x) => ({ id: x.id, name: x.name, bars: (x.barIds || []).map((id) => ({ id, text: x.chords?.[id] ?? '' })) }));
+// La función del acorde en palabras; para una dominante secundaria, con el acorde al que empuja.
+const fnWords = (sym, fn, key) => H.plainFn(fn, String(fn).startsWith('Dominante secundaria') ? H.nextChords({ key, active: sym, next: null, chart: [], sev: false })[0]?.sym : '');
+function markActive() {
+  const part = S.tab !== 'General';
+  app.querySelectorAll('.bar.hsel').forEach((el) => el.classList.remove('hsel'));
+  const el = [...app.querySelectorAll(part ? '.pn' : '.ch')].find((z) => z.dataset.s === S.act.s && z.dataset.b === S.act.b);
+  if (el) el.parentNode.classList.add('hsel');
+}
+function paintHarmony() {
+  const box = $('hact'); if (!box) return;
+  const key = song()?.key || 'C', secs = hsecs(), part = S.tab !== 'General', list = $('hlist');
+  if (list) {
+    const h = H.songHarmony(secs, key);
+    list.innerHTML = h.length ? h.map((x, i) => `<h3>${LET(i)} · ${esc(x.name || '—')}</h3>` + (x.bars.length ? x.bars.map((b) => `<button type="button" class="hrow${S.act.s === x.id && S.act.b === b.id ? ' on' : ''}" data-hb="${esc(x.id)}|${esc(b.id)}"><span class="hn">${esc(b.n)}</span><span>${b.items.length
+      ? b.items.map((it) => `<span class="hi1"><b>${esc(it.sym)}</b>${it.rom ? ' <small>' + esc(it.rom) + '</small>' : ''} <i>${esc(fnWords(it.sym, it.fn, key))}</i></span>`).join('') : '<i>vacío</i>'}</span></button>`).join('') : '<p>Sin compases.</p>')).join('') : '<p>Aún no hay secciones.</p>';
+  }
+  markActive();
+  const a = H.activeOf(secs, S.act.s, S.act.b), c = a.sym && T.chord(a.sym), ct = a.sym && chordTones(a.sym);
+  if (!c || !ct) { box.innerHTML = '<h2>Compás activo</h2><p>Toca un compás para ver su armonía.</p>'; return; }
+  const si = S.secs.findIndex((x) => x.id === S.act.s), bn = (S.secs[si]?.barIds || []).indexOf(S.act.b) + 1;
+  let h = `<h2>Compás activo</h2><p class="hwh">${LET(si)} · compás ${esc(bn)}: <b>${esc(a.sym)}</b></p>
+    <p class="hfn">${esc(H.degWords(a.sym, key))} <small>${esc(T.roman(c, key))}</small> · ${esc(fnWords(a.sym, T.judge(c, key), key))}</p>
+    <p class="hnt"><button type="button" class="sm" data-hplay="${esc(a.sym)}">▶ Oír</button> ${ct.pcs.map((pc, i) => `${esc(T.nm(pc, key))} <small>${esc(ct.labels[i])}</small>`).join(' · ')}</p>
+    ${H.chordScales(a.sym, key).map((z) => `<p class="hsc"><b>${esc(z.name)}:</b> ${esc(z.notes.join(' '))}</p>`).join('')}`;
+  if (!part) {
+    const row = (r) => `<li><button type="button" class="sm" data-hplay="${esc(a.sym + '|' + r.sym)}" aria-label="Oír ${esc(a.sym)} y luego ${esc(r.sym)}">▶</button><span><b>${esc(r.sym)}</b>${r.rom ? ' <small>' + esc(r.rom) + '</small>' : ''}<i>${esc(H.plainWhy(r.why))}</i></span><button type="button" class="sm" data-hput="${esc(r.put + '|' + r.sym)}" disabled>Poner</button></li>`;
+    const nx = H.nextChords({ key, active: a.sym, next: a.next, chart: a.chart, sev: S.sev }), bs = H.bassMoves({ key, active: a.sym, next: a.next });
+    h += `<h3>Puede seguir</h3>${nx.length ? '<ul class="hsug">' + nx.map(row).join('') + '</ul>' : '<p>Sin sugerencias para este acorde.</p>'}
+      <h3>Bajos</h3>${bs.length ? '<ul class="hsug">' + bs.map(row).join('') + '</ul>' : '<p>Este acorde ya tiene su bajo escrito, o no tiene inversiones.</p>'}`;
+  }
+  box.innerHTML = h;
+}
+// Oír un acorde, o un cambio: el acorde activo y luego el sugerido.
+let hearT = 0;
+function hearChange(v) {
+  const [x, y] = String(v).split('|');
+  const one = (sym) => { const ct = chordTones(sym); if (ct && !play('piano', chordMidis('piano', ct))) toast('Este navegador no puede reproducir sonido'); };
+  clearTimeout(hearT); one(x); if (y) hearT = setTimeout(() => one(y), 600);
 }
 // Las casillas de la parte crecen hacia abajo cuando el texto no cabe en una línea.
 function fitPn(el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; }
@@ -423,8 +468,9 @@ function paintPartSide() {
   orph.innerHTML = o.length ? o.map((z) => `<li><span><b>${esc(z.where)}:</b> ${esc(z.v)}</span><button type="button" class="sm" data-orph="${esc(z.p.id)}|${esc(z.bid)}">Borrar</button></li>`).join('') : '<li class="ok">Nada pendiente.</li>';
 }
 function analyze() {
-  const s = song(); if (!s || !$('rev')) return;
-  const probs = [], seen = new Map(), num = (m) => +String(m).split('/')[0] || 4;
+  const s = song(); if (!s) return;
+  if (!$('rev')) return paintHarmony(); // en la parte de un instrumento no hay revisión, solo la armonía
+  const probs = [], num = (m) => +String(m).split('/')[0] || 4;
   S.secs.forEach((x, i) => {
     const L = LET(i); let n = num(x.meter || s.meter);
     if (x.group) { const sum = x.group.split('+').reduce((a, b) => a + (+b || 0), 0); if (sum !== n) probs.push({ s: x.id, m: `${L}: la agrupación ${x.group} suma ${sum}, pero el compás tiene ${n}` }); }
@@ -434,7 +480,7 @@ function analyze() {
       const b = x.chords?.[id] ?? '', ts = T.toks(b), cell = app.querySelector(`.ch[data-s="${x.id}"][data-b="${id}"]`), bar = cell && cell.parentNode;
       let msg = '', end = '', ch = 0, sl = 0;
       ts.forEach((t) => { const k = T.tok(t);
-        if (k.k === 'met') n = k.n; else if (k.k === 'end') end = k.n + '.'; else if (k.k === 'sl') sl++; else if (k.k === 'ch') { ch++; if (!seen.has(t)) seen.set(t, k.c); }
+        if (k.k === 'met') n = k.n; else if (k.k === 'end') end = k.n + '.'; else if (k.k === 'sl') sl++; else if (k.k === 'ch') ch++;
         else if (k.k === 'bad' && !msg) msg = `“${t}” no es un acorde válido`;
         if (k.k === 'rep' && j === 0 && !msg) msg = '% repite el compás anterior, pero es el primero de la sección'; });
       if (!msg && sl && ch + sl !== n) msg = `marca ${ch + sl} tiempos y el compás tiene ${n}`;
@@ -445,7 +491,7 @@ function analyze() {
     });
   });
   $('rev').innerHTML = probs.length ? probs.map((p) => `<li><button type="button" data-go="${esc(p.s)}|${esc(p.b || '')}">${esc(p.m)}</button></li>`).join('') : '<li class="ok">Todo en orden: compases, tiempos y acordes cuadran.</li>';
-  $('ana').innerHTML = seen.size ? [...seen].map(([t, c]) => `<tr><td class="c">${esc(t)}</td><td>${esc(T.roman(c, s.key))}</td><td>${esc(T.judge(c, s.key))}</td></tr>`).join('') : '<tr><td colspan="3">Aún no hay acordes.</td></tr>';
+  paintHarmony();
 }
 const anLater = () => { clearTimeout(anT); anT = setTimeout(analyze, 200); };
 function paintPresence() {
@@ -625,7 +671,7 @@ function bindSong() {
     const patch = { repFrom: a === 1 ? '' : a, repTo: b === n ? '' : b }; Object.assign(x, patch);
     S.store.updateSection(S.bandId, S.songId, x.id, patch).catch(failed); touchSong(); renderSong(false); });
   bindHelper();
-  sheet.addEventListener('focusin', (e) => { const t = e.target, se = t.closest('.sec'); if (t.classList.contains('pn') && $('ihelp')) { const c = barChord(t.dataset.s, t.dataset.b); if (c && c !== S.helper.chord) { S.helper.chord = c; paintHelper(); } } if (t.dataset.b) S.act = { s: t.dataset.s, b: t.dataset.b }; else if (se) S.act = { s: se.dataset.s, b: S.act.s === se.dataset.s ? S.act.b : null }; if (se) presence(se.dataset.s); });
+  sheet.addEventListener('focusin', (e) => { const t = e.target, se = t.closest('.sec'); if (t.classList.contains('pn') && $('ihelp')) { const c = barChord(t.dataset.s, t.dataset.b); if (c && c !== S.helper.chord) { S.helper.chord = c; paintHelper(); } } if (t.dataset.b) S.act = { s: t.dataset.s, b: t.dataset.b }; else if (se) S.act = { s: se.dataset.s, b: S.act.s === se.dataset.s ? S.act.b : null }; paintHarmony(); if (se) presence(se.dataset.s); });
   sheet.addEventListener('focusout', (e) => { const t = e.target;
     if (t.classList.contains('pn') || t.dataset.pf) { const se = t.closest('.sec'); flushParts((q) => q.secId === se?.dataset.s); return; }
     for (const [k, p] of pending) { if ((t.dataset.b && k.endsWith('chords.' + t.dataset.b)) || (t.dataset.f && k.endsWith('|' + t.dataset.f)) || (map[t.id] && k === 'song|' + map[t.id])) { clearTimeout(p.timer); pending.delete(k); const [id, f] = k.split('|'); (id === 'song' ? S.store.updateSong(S.bandId, S.songId, { [f]: p.value }) : S.store.updateSection(S.bandId, S.songId, id, { [f]: p.value })).catch(failed); if (id !== 'song' && f.startsWith('chords.')) markReview(id, [f.slice(7)]); } } });
@@ -636,6 +682,8 @@ function bindSong() {
     if (a === 'addsec') { const o = (S.secs[S.secs.length - 1]?.order || 0) + 1000; S.store.addSection(S.bandId, S.songId, secData(o, 'Sección', 4)).catch(failed); return; }
     const se = b.closest('.sec'); if (se && a) { S.act.s = se.dataset.s; secOp(a, se.dataset.s, b); } });
   $('side').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.hb) { const [sid, bid] = b.dataset.hb.split('|'); S.act = { s: sid, b: bid }; return paintHarmony(); } // elegir el compás sin enfocar ni mover la página
+    if (b.dataset.hplay) return hearChange(b.dataset.hplay);
     if (b.dataset.ins) return insertChord(b.dataset.ins);
     if (b.dataset.pchip) return insertPartText(b.dataset.pchip);
     if (b.dataset.ok) return okBar(b.dataset.ok);

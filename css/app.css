@@ -219,3 +219,21 @@ body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador
 
 /* Ayuda auditiva */
 .hplay{margin-right:6px;vertical-align:middle}
+/* Armonía: explicación del compás activo y la canción en orden */
+.hbox .hwh{color:var(--ink);font-size:17px;margin-bottom:2px}
+.hbox .hfn,.hbox .hnt,.hbox .hsc{color:var(--ink);font-size:14.5px}
+.hbox small,.hlist small{color:var(--mut);font-weight:600;font-size:12px}
+.hbox h3,.hlist h3{font:700 13px "Archivo Narrow",sans-serif;letter-spacing:.04em;text-transform:uppercase;color:var(--mut);margin:14px 0 6px}
+.hsug{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.hsug li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;font-size:14.5px}
+.hsug i,.hrow i{display:block;font-style:normal;color:var(--mut);font-size:13px}
+.hsug button[disabled]{opacity:.45;cursor:not-allowed}
+.hleg{font-size:13px!important}
+.hlist{max-height:340px;overflow-y:auto;display:grid;gap:4px;padding-right:2px}
+.hlist h3{margin:8px 0 2px}
+.hrow{display:grid;grid-template-columns:22px minmax(0,1fr);gap:8px;text-align:left;border:0;border-left:3px solid var(--soft);background:var(--chip);padding:6px 8px;min-height:40px;font:500 14.5px Archivo,sans-serif}
+.hrow.on{border-left-color:var(--red)}
+.hrow .hn{color:var(--mut);font-weight:700}
+.hrow .hi1{display:block}
+.hrow .hi1+.hi1{margin-top:4px}
+.bar.hsel{box-shadow:inset 0 -3px 0 var(--red)}

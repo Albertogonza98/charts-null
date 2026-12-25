@@ -10,15 +10,16 @@ Charts Null: a mobile-first PWA where a band edits chord charts together in real
 
 There is no build and no linter. The files in the repo are what gets served. Tests live in `tests/` with their own `package.json`; nothing there is part of the app.
 
-- Tests: `cd tests && npm install`, then `npm test` (both suites), or one at a time:
+- Tests: `cd tests && npm install`, then `npm test` (all suites), or one at a time:
   - `npm run test:paths`: pure Node, covers the dotted-path helpers and `cleanSec` in `js/store.js`.
+  - `npm run test:harmony`: pure Node, covers `roman()`, `chordTones()` and everything in `js/harmony.js`. Each case pins concrete chords; add a case there before changing a harmony rule.
   - `npm run test:rules`: runs `rules.test.mjs` against `../firestore.rules` in the Firestore emulator (needs Java 25 or newer, the minimum for the pinned `firebase-tools` 16.0.1, which is fetched through `npx`). Each case states ALLOW or DENY; add a case there before changing a rule.
 
 - Run locally: `python3 -m http.server 8765 --bind 127.0.0.1`, then open `http://127.0.0.1:8765/?prueba`.
   - `?prueba` forces the local store (localStorage, no account). Without it the app talks to the production Firebase project in `js/firebase-config.js`, and Google sign-in only works from domains authorized in the Firebase console.
   - The service worker is only registered on `https:`, so local http runs never hit the cache logic in `sw.js`.
 - Syntax check: `for f in js/*.js; do node --input-type=module --check < "$f"; done; node --check sw.js`
-- Exercise pure logic in Node (no DOM needed): `js/theory.js`, `js/instruments.js`, and `toText`/`parseText` in `js/export.js` import cleanly, e.g.
+- Exercise pure logic in Node (no DOM needed): `js/theory.js`, `js/instruments.js`, `js/harmony.js`, and `toText`/`parseText` in `js/export.js` import cleanly, e.g.
   `node --input-type=module -e "const T=await import('$PWD/js/theory.js'); console.log(T.roman(T.chord('Am7'),'C'))"`
   `js/app.js`, `js/store.js`, `js/sound.js` and `makePdf` need a browser.
 
@@ -38,6 +39,7 @@ There is no build and no linter. The files in the repo are what gets served. Tes
 - `js/theory.js`: bar tokenizer and harmony (roman numerals, Nashville numbers, diatonic palette, transposition). Ported from an earlier app, written in a dense minified-like style.
 - `js/export.js`: `toText` / `parseText` (plain-text chart, round-trips for import) and `makePdf` (jsPDF, loaded as the global `window.jspdf` from a script tag in `index.html`).
 - `js/instruments.js`: fretboard and piano SVG builders, chord tones from a symbol, chord naming from picked notes. Pure functions returning strings.
+- `js/harmony.js`: harmony analysis shown in the side panel. Pure functions: note spelling by degree, scales for a chord, the song in order (`songHarmony`, `activeOf`), what can follow (`nextChords`), moving basses (`bassMoves`), and the plain-language wording (`degWords`, `plainFn`, `plainWhy`). It imports `theory.js` and `instruments.js`; neither may import it back.
 - `js/sound.js`: WebAudio synthesis (Karplus-Strong pluck, additive piano), no audio files.
 
 ### Data model (Firestore paths; localStore mirrors them as keys)

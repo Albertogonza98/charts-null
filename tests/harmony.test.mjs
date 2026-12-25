@@ -189,4 +189,14 @@ t('sin acorde siguiente, o con el mismo bajo, solo inversiones', () => {
   assert.equal(bm({ key: '', active: 'C' }).length, 2);
 });
 
+t('las razones dichas en palabras', () => {
+  const w = (o) => H.nextChords({ next: null, chart: [], sev: false, ...o }).map((x) => H.plainWhy(x.why));
+  assert.deepEqual(w({ key: 'C', active: 'G7' }).slice(0, 2), ['vuelve a casa', 'parece que vuelve a casa, pero sorprende']);
+  assert.deepEqual(w({ key: 'C', active: 'C' }), ['se aleja de casa', 'se aleja de casa', 'crea tensión para volver a casa', 'prestado del tono menor: color más oscuro', 'prestado del tono menor: color más oscuro', 'prestado del tono menor: color más oscuro']);
+  assert.equal(H.plainWhy('dominante secundaria hacia vi'), 'tensión de paso hacia el acorde que ya sigue');
+  assert.equal(H.plainWhy('resuelve'), 'a donde empuja este acorde'); assert.equal(H.plainWhy('resuelve una quinta abajo'), 'a donde empuja este acorde');
+  assert.equal(H.plainWhy('resuelve por semitono'), 'resbala medio tono hacia abajo'); assert.equal(H.plainWhy('resuelve al relativo mayor'), 'lleva al tono mayor vecino');
+  assert.equal(H.plainWhy('vuelve a la tónica'), 'vuelve a casa'); assert.equal(H.plainWhy('bajo en la tercera'), 'bajo en la tercera');
+});
+
 console.log(n + ' pruebas de armonía pasaron');
