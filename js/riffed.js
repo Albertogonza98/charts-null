@@ -586,7 +586,8 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
     if (tt.length && t - tt[tt.length - 1] > 2000) tt = [];
     tt.push(t); if (tt.length > 8) tt.shift();
     if (tt.length >= 2) { if (playing) stop(); R.tempo = clampTempo(60000 / RF.median(tt.slice(1).map((x, i) => x - tt[i]))); $('tempo').value = R.tempo; }
-    $('tt').textContent = tt.length < 2 ? 'Tap tempo: sigue' : 'Tap tempo (' + R.tempo + ')';
+    // El texto del botón no cambia: si creciera, en pantallas angostas saltaría de renglón bajo el dedo. El tempo se ve en su casilla.
+    const b = $('tt'); b.classList.add('tapped'); setTimeout(() => b.classList.remove('tapped'), 80);
   });
   $('shl').onclick = () => nudge(-1); $('shr').onclick = () => nudge(1);
   $('sh0').onclick = () => { const ps = Object.keys(R.cells).map((k) => +k.split(',')[0]); if (ps.length) shift(-Math.min(...ps)); };

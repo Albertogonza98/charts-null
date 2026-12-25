@@ -297,6 +297,8 @@ body.rfopen{overflow:hidden}
   cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:manipulation}
 .rfed.rec .tapz{border:2px solid var(--red);color:var(--ink);background:var(--chip)}
 .rfed .tapz.tapped{background:var(--red);color:#fff}
+.rfed #re-tt{touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.rfed #re-tt.tapped{background:var(--red);color:#fff}
 .rfed .help{color:var(--mut);font-size:14px;max-width:820px;margin:0 0 8px}
 .rfed .help.foot{margin-top:26px}
 .rfed .help kbd{font:600 12px ui-monospace,Menlo,monospace;border:1px solid var(--soft);border-radius:4px;padding:1px 5px;color:var(--ink)}
