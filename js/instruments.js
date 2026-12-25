@@ -41,23 +41,29 @@ export function chordTones(sym) {
   else if (ty === 'aug') set = [0, 4, 8];
   else if (ty === 'min') set = [0, 3, 7];
   else set = [0, 4, 7];
+  const lab = {}; // cómo se llama la nota cuando el cifrado la nombra distinto que el intervalo (#9 y no b3)
+  const add = (iv, l) => { set.push(iv); lab[iv] = l; };
   if (/sus2/.test(q)) set = set.map((x) => (x === 3 || x === 4 ? 2 : x));
   else if (/sus/.test(q)) set = set.map((x) => (x === 3 || x === 4 ? 5 : x));
   if (ty !== 'hdim' && ty !== 'dim') {
     if (/maj(7|9|11|13)|M7|Δ/.test(q)) set.push(11);
     else if (/(^|[^d])(7|9|11|13)/.test(q.replace(/add\d+/, ''))) set.push(10);
   }
-  if (/6/.test(q) && !/b6/.test(q)) set.push(9);
-  if (/9|add9|add2/.test(q)) set.push(2);
-  if (/11/.test(q)) set.push(5);
-  if (/13/.test(q)) set.push(9);
+  // Una 9, 11 o 13 natural solo cuenta si no lleva b o # delante: E7#9 no tiene además la novena natural.
+  if (/6/.test(q) && !/b6/.test(q)) add(9, '6');
+  if (/add2/.test(q)) add(2, '2');
+  else if (/(^|[^b#])9/.test(q)) add(2, '9');
+  if (/(^|[^b#])11/.test(q)) add(5, '11');
+  if (/#11/.test(q)) add(6, '#11');
+  if (/(^|[^b#])13/.test(q)) add(9, '13');
+  if (/b13/.test(q)) add(8, 'b13');
   if (/b5/.test(q) && ty !== 'hdim') set = set.map((x) => (x === 7 ? 6 : x));
   if (/#5/.test(q)) set = set.map((x) => (x === 7 ? 8 : x));
-  if (/b9/.test(q)) set.push(1);
-  if (/#9/.test(q)) set.push(3);
+  if (/b9/.test(q)) add(1, 'b9');
+  if (/#9/.test(q)) add(3, '#9');
   const root = pcOf(c.r);
   set = [...new Set(set)];
-  return { sym: first, root, ivs: set, pcs: set.map((x) => (root + x) % 12), bass: c.b ? pcOf(c.b) : null };
+  return { sym: first, root, ivs: set, pcs: set.map((x) => (root + x) % 12), bass: c.b ? pcOf(c.b) : null, labels: set.map((x) => lab[x] || IV[x]) };
 }
 const ivOf = (ct, pc) => (ct ? IV[(pc - ct.root + 12) % 12] : '');
 

@@ -492,7 +492,7 @@ function paintBoard() {
   const tl = TUNINGS[kind], tuning = tl ? tl[tuningFor(kind)][1] : null;
   const svg = kind === 'piano' ? pianoSVG({ ct, key, showScale: H.showScale, labels: H.labels, picks: H.keys })
     : fretboardSVG({ tuning, ct, key, showScale: H.showScale, labels: H.labels, picks: H.picks, frets: kind === 'bajo' ? 12 : 15 });
-  const info = ct ? `<b>${esc(ct.sym)}:</b> ${ct.pcs.map((pc, i) => esc(T.nm(pc, key)) + ' <small>' + ['R', 'b2', '2', 'b3', '3', '4', 'b5', '5', '#5', '6', 'b7', '7'][ct.ivs[i]] + '</small>').join(' · ')}${ct.bass != null ? ' · bajo en ' + esc(T.nm(ct.bass, key)) : ''}` : (H.chord ? 'No reconozco ese acorde.' : 'Toca un compás para ver su acorde, o escribe uno.');
+  const info = ct ? `<b>${esc(ct.sym)}:</b> ${ct.pcs.map((pc, i) => esc(T.nm(pc, key)) + ' <small>' + esc(ct.labels[i]) + '</small>').join(' · ')}${ct.bass != null ? ' · bajo en ' + esc(T.nm(ct.bass, key)) : ''}` : (H.chord ? 'No reconozco ese acorde.' : 'Toca un compás para ver su acorde, o escribe uno.');
   const txt = shapeText({ kind, tuning, picks: H.picks, keys: H.keys, key, ct });
   el.innerHTML = `<p class="hinfo">${ct ? '<button type="button" class="sm hplay" id="hplay" title="Oír el acorde">▶ Oír</button> ' : ''}${info}</p><div class="fbw">${svg}</div>
     <div class="hpick"><span>${txt ? 'Tu selección: <b>' + esc(txt) + '</b>' : kind === 'piano' ? 'Toca teclas para armar un acorde.' : 'Toca trastes para armar un acorde (uno por cuerda; sin tocar = cuerda al aire apagada).'}</span>
