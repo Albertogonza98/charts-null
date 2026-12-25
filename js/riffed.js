@@ -176,6 +176,7 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   Teclado: <kbd>flechas</kbd> mover, <kbd>0</kbd>-<kbd>9</kbd> traste (dos dígitos seguidos para 10 a 24), <kbd>Supr</kbd> borrar, <kbd>espacio</kbd> oír o parar, <kbd>Esc</kbd> cancelar la grabación o quitar la selección, <kbd>Ctrl/Cmd</kbd>+<kbd>C</kbd> copiar, <kbd>Ctrl/Cmd</kbd>+<kbd>V</kbd> pegar, <kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd> deshacer.</p>
 </div>`;
   document.body.appendChild(root); document.body.classList.add('rfopen');
+  const behind = document.getElementById('app'); if (behind) behind.inert = true; // la hoja de atrás no recibe foco ni teclas mientras el editor está abierto
   const $ = (i) => root.querySelector('#re-' + i);
   const cur = { g: 's', p: 0, s: Math.min(1, R.tuning.length - 1) };
   let lastKey = '', lastT = 0, rec = null, sel = null, drag = null, justDragged = 0; // sel: tramo seleccionado {g: 's' pisadas | 't' resultado, a, b}
@@ -193,7 +194,8 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   // ---------- guardar y deshacer ----------
   const harmOut = () => (R.harm.iv === 'no' ? null : { iv: R.harm.iv, root: R.harm.root, scale: R.harm.scale });
   const fields = () => ({ steps: JSON.stringify(R.steps), notes: JSON.stringify(RF.cellsToNotes(R.cells)), bars: JSON.stringify(R.bars), div: JSON.stringify(R.div), tuning: JSON.stringify(R.tuning), harm: JSON.stringify(harmOut()) });
-  const state = () => JSON.stringify({ steps: R.steps, cells: R.cells, bars: R.bars, div: R.div, tuning: R.tuning, harm: R.harm, hand: R.hand });
+  // La toma y la vuelta elegida van en el estado: si no, tras deshacer una grabación, corregir una pisada la volvería a aplicar.
+  const state = () => JSON.stringify({ steps: R.steps, cells: R.cells, bars: R.bars, div: R.div, tuning: R.tuning, harm: R.harm, hand: R.hand, take: R.take, pick: R.pick });
   let saved = fields(), last = state();
   const undoStack = [];
   // Después de cada cambio: el estado anterior queda para deshacer y se guardan los campos que cambiaron.
@@ -627,7 +629,7 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
     document.removeEventListener('pointerdown', onDown); document.removeEventListener('pointermove', onMove);
     document.removeEventListener('pointerup', onUp); document.removeEventListener('pointercancel', onCancel);
     document.removeEventListener('keydown', onKey, true);
-    root.remove(); document.body.classList.remove('rfopen');
+    root.remove(); document.body.classList.remove('rfopen'); if (behind) behind.inert = false;
     if (ED === me) ED = null;
     if (onClose) onClose();
   }

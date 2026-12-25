@@ -147,7 +147,7 @@ button.ghost{border-color:var(--soft);color:var(--mut)}
 .login .lead{font-size:18px;max-width:30ch;color:#d8d6d1;margin:0 0 22px}
 .login .small{font-size:14px;color:#a3a19c;max-width:44ch;margin-top:16px}
 .login .inv{background:#2a1412;padding:8px 14px;border-radius:6px}
-.toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:10px 16px;border-radius:8px;font-size:15px;z-index:20;max-width:90vw}
+.toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:10px 16px;border-radius:8px;font-size:15px;z-index:30;max-width:90vw}
 .toast[hidden]{display:none}
 body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador";display:block;max-width:1240px;margin:6px auto 0;font-size:13px;color:#ffb3aa}
 
@@ -271,6 +271,7 @@ body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador
 .rf button.c:focus-visible{outline:3px solid var(--red);outline-offset:-3px}
 .rf .c.sel{background-color:rgba(255,90,70,.16)}
 .rf .c.has{cursor:grab}
+.rfed .c.has{touch-action:pan-y} /* con el dedo: arrastrar una nota de lado la mueve; hacia arriba o abajo, la página se desplaza */
 .rf .c.ro{cursor:default;height:24px;font-size:14px}
 .rf .c.v2.has span{color:light-dark(#b85c00,#ffb36b)}
 .rf.drag .bt,.rf.drag .c{cursor:grabbing}

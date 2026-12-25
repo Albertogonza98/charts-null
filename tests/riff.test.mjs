@@ -176,4 +176,19 @@ t('segunda voz: valores de inicio y su texto', () => {
   assert.equal(R.harmLabel(null), '');
 });
 
+t('revisión: el primer toque adelantado tras la cuenta no se pierde al grabar con repeticiones', () => {
+  // 150 bpm, riff de 2 compases, 8 pisadas en las negras: el primero 30 ms antes, los demás 25 ms tarde.
+  const q = [0, 4, 8, 12, 16, 20, 24, 28], sx = 100, times = q.map((p, i) => p * sx + (i ? 25 : -30));
+  const one8 = one(8), a1 = R.analyzeTake({ times, beatMs: 400, bars: 2, multi: true, pick: null, steps: one8, hand: 8, strings: 6 });
+  assert.deepEqual(a1.passes, [q]);
+  assert.equal(a1.used, 8);
+  assert.deepEqual(R.cellsToNotes(a1.cells).map((x) => x.p), q);
+  // Dos vueltas: la primera ya no queda con una nota de menos.
+  const two = [...times, ...q.map((p) => (32 + p) * sx + 25)], a2 = R.analyzeTake({ times: two, beatMs: 400, bars: 2, multi: true, pick: null, steps: one8, hand: 8, strings: 6 });
+  assert.deepEqual(a2.passes, [q, q]);
+  // Control: todos 25 ms tarde ya salía bien.
+  const a3 = R.analyzeTake({ times: q.map((p) => p * sx + 25), beatMs: 400, bars: 2, multi: true, pick: null, steps: one8, hand: 8, strings: 6 });
+  assert.deepEqual(a3.passes, [q]);
+});
+
 console.log(n + ' pruebas de riffs pasaron');

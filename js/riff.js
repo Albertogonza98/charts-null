@@ -83,7 +83,8 @@ export function analyzeTake({ times: raw, beatMs, bars, multi, pick, steps: give
   let passes;
   if (multi) {
     const L = bars * 16, by = new Map();
-    times.forEach((t) => { const k = Math.floor((t + sx / 2) / (L * sx)); if (!by.has(k)) by.set(k, []); by.get(k).push(t - k * L * sx); });
+    // Un primer toque adelantado (antes de media casilla) es de la primera vuelta, no de una vuelta anterior.
+    times.forEach((t) => { const k = Math.max(0, Math.floor((t + sx / 2) / (L * sx))); if (!by.has(k)) by.set(k, []); by.get(k).push(t - k * L * sx); });
     const all = [...by.entries()].sort((x, y) => x[0] - y[0]).map((e) => quantize(e[1], sx).filter((q) => q < L));
     const med = median(all.map((x) => x.length));
     passes = all.filter((x) => x.length >= Math.max(2, med * 0.6)); // fuera las vueltas a medias, como el último toque suelto
