@@ -344,4 +344,30 @@ t('posiciones: la limpieza deja solo posiciones con la forma esperada', () => {
   assert.equal(cl({ alts: [{ steps: Array.from({ length: 999 }, () => ({ 0: 1 })) }] }).alts[0].steps.length, R.MAXCOLS);
 });
 
+// ---------- transponer un riff ----------
+t('transponer: cada nota se mueve los mismos trastes, en pisadas, resultado y posiciones a mano', () => {
+  const r = { steps: [{ 1: 7, 2: 6 }, {}, { 0: 0 }], notes: [{ p: 0, s: 1, f: 7 }, { p: 0, s: 2, f: 6 }, { p: 4, s: 0, f: 0 }], alts: [{ df: 5, ds: 0 }, { steps: [{ 2: 2 }, { 1: 5 }] }], harm: { iv: '3u', root: 'E', scale: 'mix' } };
+  const o = R.transposeRiff(r, 2, 6);
+  assert.deepEqual(o.steps, [{ 1: 9, 2: 8 }, {}, { 0: 2 }]);
+  assert.deepEqual(o.notes, [{ p: 0, s: 1, f: 9 }, { p: 0, s: 2, f: 8 }, { p: 4, s: 0, f: 2 }]);
+  assert.deepEqual(o.alts, [{ df: 5, ds: 0 }, { steps: [{ 2: 4 }, { 1: 7 }] }]); // la posición movida sigue al riff; la escrita a mano sube igual
+  assert.deepEqual(o.harm, { iv: '3u', root: 'F#', scale: 'mix' });
+  assert.deepEqual(r.notes[0], { p: 0, s: 1, f: 7 }); // no toca el riff que recibe
+});
+t('transponer: bajar y luego subir lo deja como estaba', () => {
+  const r = { steps: [{ 1: 7 }], notes: [{ p: 0, s: 1, f: 7 }], alts: [{ steps: [{ 2: 2 }] }], harm: { iv: 'no', root: 'C', scale: 'mayor' } };
+  const down = R.transposeRiff(r, -1, 6), back = R.transposeRiff(down, 1, 6);
+  assert.equal(down.harm.root, 'B');
+  assert.deepEqual(back, r);
+});
+t('transponer: si una nota se sale del brazo no se mueve nada', () => {
+  assert.equal(R.transposeRiff({ steps: [{ 0: 0 }], notes: [{ p: 0, s: 0, f: 0 }] }, -1, 6), null);
+  assert.equal(R.transposeRiff({ steps: [], notes: [{ p: 0, s: 0, f: 24 }] }, 1, 6), null);
+  assert.equal(R.transposeRiff({ steps: [], notes: [{ p: 0, s: 0, f: 5 }], alts: [{ steps: [{ 0: 0 }] }] }, -1, 6), null);
+});
+t('transponer: un riff vacío o sin segunda voz ni posiciones no truena', () => {
+  assert.deepEqual(R.transposeRiff({ steps: [], notes: [] }, 3, 6), { steps: [], notes: [], alts: [], harm: null });
+  assert.deepEqual(R.transposeRiff({}, 0, 6), { steps: [], notes: [], alts: [], harm: null });
+});
+
 console.log(n + ' pruebas de riffs pasaron');

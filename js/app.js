@@ -151,7 +151,7 @@ function paintRiffs() {
     return `<div class="rfitem" data-rf="${esc(r.id)}"><div class="rfmeta"><b>${esc(r.name)}</b><small>${esc(r.bars)} ${r.bars === 1 ? 'compás' : 'compases'} · afinación ${esc(r.tuning.join(' '))}</small><span class="sp"></span>
       <button type="button" class="sm" data-rfa="play">${rfPlay === r.id ? '■ Parar' : '▶ Oír'}</button>${h2 ? `<button type="button" class="sm" data-rfa="both">${rfPlay === r.id + '|2' ? '■ Parar' : '▶ Oír las dos'}</button>` : ''}
       <button type="button" class="sm" data-rfa="edit">Editar</button><button type="button" class="sm" data-rfa="more" aria-expanded="${rfMore === r.id}" aria-label="Cambiar el nombre, duplicar, exportar o borrar ${esc(r.name)}">···</button></div>
-      ${rfMore === r.id ? `<div class="rfmore"><input maxlength="40" value="${esc(r.name)}" aria-label="Nombre del riff" autocomplete="off"><button type="button" class="sm" data-rfa="rename">Guardar nombre</button><button type="button" class="sm" data-rfa="dup">Duplicar</button><button type="button" class="sm" data-rfa="mid">Bajar MIDI</button><button type="button" class="sm" data-rfa="xml">Bajar MusicXML</button><button type="button" class="sm ghost" data-rfa="del">Borrar</button></div>` : ''}
+      ${rfMore === r.id ? `<div class="rfmore"><input maxlength="40" value="${esc(r.name)}" aria-label="Nombre del riff" autocomplete="off"><button type="button" class="sm" data-rfa="rename">Guardar nombre</button><button type="button" class="sm" data-rfa="dup">Duplicar</button><button type="button" class="sm" data-rfa="tdn" title="Bajar este riff medio tono">Tono −½</button><button type="button" class="sm" data-rfa="tup" title="Subir este riff medio tono">Tono +½</button><button type="button" class="sm" data-rfa="mid">Bajar MIDI</button><button type="button" class="sm" data-rfa="xml">Bajar MusicXML</button><button type="button" class="sm ghost" data-rfa="del">Borrar</button></div>` : ''}
       <div class="tabs2">${riffTabHTML(d, cells, false, ch)}</div>
       <div class="rfinfo">${(() => { const g = riffScale(r, sm); return g ? `<p><span>Tono del riff:</span> <b>${esc(g.root)}</b> · escala ${esc(g.name)}: <b>${esc(g.notes.join(' '))}</b></p>` : ''; })()}
       ${H.chordList(ch).map((nm) => { const w = H.degWords(nm, key), sc = H.chordScales(nm, key); return `<p><b>${esc(nm)}</b> <small>notas ${esc(ch.find((x) => x.name === nm).notes.join(' '))}${w ? ' · ' + esc(w) : ''}</small>${sc.length ? `<small class="sc">Escalas que le quedan: ${sc.map((z) => esc(z.name) + ' (' + esc(z.notes.join(' ')) + ')').join(' · ')}</small>` : ''}</p>`; }).join('')}</div>
@@ -220,6 +220,15 @@ function exportRiff(r, fmt) {
     toast(fmt === 'mid' ? 'MIDI descargado' : 'MusicXML descargado');
   } catch (e) { console.warn(e); toast('No se pudo crear el archivo'); }
 }
+// Sube o baja un riff n medios tonos (pisadas, resultado, posiciones a mano y el tono de su segunda voz). false si alguna nota
+// se saldría del brazo: entonces el riff no se toca.
+function shiftRiff(r, n) {
+  const o = RF.transposeRiff(r, n, r.tuning.length); if (!o) return false;
+  writeRiff(r.id, 'steps', o.steps, 0); writeRiff(r.id, 'notes', o.notes, 0);
+  if ((r.alts || []).length) writeRiff(r.id, 'alts', o.alts, 0);
+  if (o.harm) writeRiff(r.id, 'harm', o.harm, 0);
+  return true;
+}
 function riffClick(e) {
   const b = e.target.closest('button'); if (!b || !b.closest('#riffs')) return;
   if (b.id === 'rfnew') return newRiff();
@@ -230,6 +239,7 @@ function riffClick(e) {
   if (a === 'edit') return editRiff(r);
   if (a === 'more') { rfMore = rfMore === r.id ? null : r.id; paintRiffs(); return; }
   if (a === 'mid' || a === 'xml') return exportRiff(r, a);
+  if (a === 'tdn' || a === 'tup') { const n = a === 'tup' ? 1 : -1; if (!shiftRiff(r, n)) return toast('No se puede: una nota se saldría del brazo'); paintRiffs(); return toast(r.name + ': medio tono ' + (n > 0 ? 'arriba' : 'abajo')); }
   if (a === 'rename') {
     const v = it.querySelector('.rfmore input').value.trim().slice(0, 40);
     if (v && v !== r.name) { if (riffsOf(S.tab).some((x) => x.id !== r.id && x.name.toUpperCase() === v.toUpperCase())) return toast('Ya hay un riff con ese nombre'); writeRiff(r.id, 'name', v, 0); }
@@ -859,8 +869,12 @@ function transpose(n) {
   const s = song(), p = T.parseKey(s.key), nk = T.KEYS.find((k) => { const q = T.parseKey(k); return q.min === p.min && q.t === (p.t + n + 12) % 12; }) || s.key;
   flushAll();
   S.secs.forEach((x) => { const ch = {}; Object.entries(x.chords || {}).forEach(([id, v]) => (ch[id] = T.toks(v).map((t) => T.trTok(t, n, nk)).join(' '))); x.chords = ch; S.store.updateSection(S.bandId, S.songId, x.id, { chords: ch }).catch(failed); markReview(x.id, x.barIds || []); });
+  // Los riffs de todos los instrumentos suben o bajan con la canción. El que no cabe en el brazo se queda y se avisa.
+  closeRiffEditor(); stopRiff();
+  const stuck = S.riffs.filter((r) => !shiftRiff(r, n)).map((r) => r.name);
+  clearTimeout(keyT); keyT = 0; // el tono ya lo pone la transposición: no se vuelve a adivinar por haber movido los riffs
   writeSong('key', nk, 0, false); undoStack.length = 0;
-  renderSong(false); toast('Transpuesto a ' + nk);
+  renderSong(false); toast('Transpuesto a ' + nk + (stuck.length ? '. No se movió ' + stuck.join(', ') + ': una nota se sale del brazo' : ''));
 }
 function nextOrder(i) { const a = S.secs[i]?.order || 0, b = S.secs[i + 1]?.order; return b == null ? a + 1000 : (a + b) / 2; }
 async function secOp(a, id, btn) {

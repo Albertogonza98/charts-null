@@ -280,3 +280,20 @@ export function guessKey(midis) {
   return best;
 }
 export const harmLabel = (h) => (h && Object.hasOwn(HIV, h.iv) && Object.hasOwn(SCALES, h.scale) ? HIV[h.iv][0] + ' en ' + h.root + ' ' + SCALES[h.scale][0] : '');
+
+// ---------- transponer ----------
+// El riff n medios tonos arriba (o abajo): cada nota se mueve n trastes en su misma cuerda, en las pisadas, en el resultado y
+// en las posiciones escritas a mano; las posiciones movidas ({df, ds}) siguen solas al riff, y el tono de la segunda voz sube
+// igual. Regresa {steps, notes, alts, harm} (harm null si no hay segunda voz), o null si alguna nota se saldría del brazo:
+// entonces no se mueve nada.
+export function transposeRiff(r, n, strings) {
+  if (!isInt(n)) return null;
+  const mv = (list) => { const out = []; for (const st of list || []) { const o = {}; for (const k in stepOf(st, strings)) { const f = st[k] + n; if (!fretOk(f)) return null; o[k] = f; } out.push(o); } return out; };
+  const steps = mv(r && r.steps); if (!steps) return null;
+  const notes = [];
+  for (const q of (r && r.notes) || []) { const f = q.f + n; if (!fretOk(f)) return null; notes.push({ p: q.p, s: q.s, f }); }
+  const alts = [];
+  for (const a of (r && r.alts) || []) { if (a && Array.isArray(a.steps)) { const st = mv(a.steps); if (!st) return null; alts.push({ steps: st }); } else alts.push({ df: a.df, ds: a.ds }); }
+  const h = r && r.harm, i = h ? ROOTS.indexOf(h.root) : -1;
+  return { steps, notes, alts, harm: h ? { ...h, root: i < 0 ? h.root : ROOTS[(((i + n) % 12) + 12) % 12] } : null };
+}
