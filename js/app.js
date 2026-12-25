@@ -169,7 +169,7 @@ function paintRiffs() {
       <button type="button" class="sm" data-rfa="edit">Editar</button><button type="button" class="sm" data-rfa="more" aria-expanded="${rfMore === r.id}" aria-label="Cambiar el nombre, duplicar, exportar o borrar ${esc(r.name)}">···</button></div>
       ${rfMore === r.id ? `<div class="rfmore"><input maxlength="40" value="${esc(r.name)}" aria-label="${drum ? 'Nombre del ritmo' : 'Nombre del riff'}" autocomplete="off"><button type="button" class="sm" data-rfa="rename">Guardar nombre</button><button type="button" class="sm" data-rfa="dup">Duplicar</button>${drum ? '' : '<button type="button" class="sm" data-rfa="tdn" title="Bajar este riff medio tono">Tono −½</button><button type="button" class="sm" data-rfa="tup" title="Subir este riff medio tono">Tono +½</button>'}<button type="button" class="sm" data-rfa="mid">Bajar MIDI</button>${drum ? '' : '<button type="button" class="sm" data-rfa="xml">Bajar MusicXML</button>'}<button type="button" class="sm ghost" data-rfa="del">Borrar</button></div>` : ''}
       <div class="tabs2">${drum && RF.isKit(r.tuning) ? drumScoreHTML(r, cells) : riffTabHTML(d, cells, false, [...ch, ...nts])}</div>
-      <div class="rfinfo">${r.lag ? `<p class="lag">Quedó ${esc(lagWords(r.lag))} de la canción: el instrumento no tiene la nota para ${r.lag < 0 ? 'bajarlo' : 'subirlo'}. Se acomoda solo cuando el tono vuelva a caber.</p>` : ''}${(() => { return g ? `<p><span>Tono del riff:</span> <b>${esc(g.root)}</b> · escala ${esc(g.name)}: <b>${esc(g.notes.join(' '))}</b></p>` : ''; })()}${nts.length ? `<p><span>Notas sueltas que toca:</span> <b>${esc(H.chordList(nts).join(' '))}</b></p>` : ''}
+      <div class="rfinfo">${r.lag ? lagHTML(r.lag) : ''}${(() => { return g ? `<p><span>Tono del riff:</span> <b>${esc(g.root)}</b> · escala ${esc(g.name)}: <b>${esc(g.notes.join(' '))}</b></p>` : ''; })()}${nts.length ? `<p><span>Notas sueltas que toca:</span> <b>${esc(H.chordList(nts).join(' '))}</b></p>` : ''}
       ${H.chordList(ch).map((nm) => { const w = H.degWords(nm, key), sc = H.chordScales(nm, key); return `<p><b>${esc(nm)}</b> <small>notas ${esc(ch.find((x) => x.name === nm).notes.join(' '))}${w ? ' · ' + esc(w) : ''}</small>${sc.length ? `<small class="sc">Escalas que le quedan: ${sc.map((z) => esc(z.name) + ' (' + esc(z.notes.join(' ')) + ')').join(' · ')}</small>` : ''}</p>`; }).join('')}</div>
       ${h2 ? `<p class="rfv2">Segunda voz: ${esc(RF.harmLabel(r.harm))}${h2.miss ? ' · ' + esc(h2.miss) + ' nota(s) fuera del brazo' : ''}</p><div class="tabs2">${riffTabHTML(d, h2.cells, true)}</div>` : ''}
       ${(r.alts || []).map((a, k) => { const ac = RF.altCells(cells, a, r.tuning.length); return `<p class="rfv2 rfalt"><b>Posición ${esc(k + 2)}</b> · ${esc(RF.altLabel(a))}${ac.miss ? ' · ' + esc(ac.miss) + ' nota(s) fuera del brazo' : ''} <button type="button" class="sm" data-rfa="alt" data-k="${esc(k)}">${rfPlay === r.id + '|a' + k ? '■ Parar' : '▶ Oír'}</button></p><div class="tabs2">${riffTabHTML(d, ac.cells, false, [...H.riffChords(ac.cells, sm, key), ...H.riffNotes(ac.cells, sm, nkey)])}</div>`; }).join('')}</div>`; }).join('')
@@ -191,7 +191,18 @@ function hearRiff(r, both, alt) {
 function editRiff(r) {
   const kind = riffKind(); if (!kind) return;
   stopRiff();
-  openRiffEditor({ riff: r, kind, tempo: song()?.tempo, key: song()?.key || 'C', save: (f, v) => writeRiff(r.id, f, v), onClose: () => { flushRiffs(); paintRiffs(); } });
+  // Escribir las notas a mano es dejar el riff donde uno quiere: lo que debía a la canción y la tablatura guardada para
+  // regresar ya no valen (si no, el siguiente cambio de tono lo movería de más, o le pondría encima la versión vieja).
+  const save = (f, v) => {
+    writeRiff(r.id, f, v);
+    if (f !== 'steps' && f !== 'notes') return;
+    const now = S.riffs.find((x) => x.id === r.id); if (!now || (!now.lag && !now.back)) return;
+    const owed = now.lag || 0;
+    if (now.lag) writeRiff(r.id, 'lag', { __del: 1 }, 0);
+    if (now.back) writeRiff(r.id, 'back', { __del: 1 }, 0);
+    if (owed) toast('Como lo corregiste a mano, ' + now.name + (owed % 12 ? ' ya no se acomoda solo al tono de la canción' : ' ya no regresa solo a su octava') + ': queda como lo dejes', 6000);
+  };
+  openRiffEditor({ riff: r, kind, tempo: song()?.tempo, key: song()?.key || 'C', save, onClose: () => { flushRiffs(); paintRiffs(); } });
 }
 function newRiff() {
   const kind = riffKind(); if (!kind) return;
@@ -210,6 +221,7 @@ function dupRiff(r) {
     steps: r.steps.map((x) => ({ ...x })), notes: r.notes.map((x) => ({ ...x })), updatedBy: S.user.name, updatedAt: Date.now() };
   if (r.harm) data.harm = { ...r.harm };
   if (r.lag) data.lag = r.lag;
+  if (r.back) data.back = JSON.parse(JSON.stringify(r.back));
   if (r.alts) data.alts = JSON.parse(JSON.stringify(r.alts));
   const c = { id: newId(), ...data };
   S.riffs.push(c); S.store.createRiff(S.bandId, S.songId, c.id, data).catch(failed); touchSong();
@@ -249,27 +261,50 @@ function exportRiff(r, fmt) {
 // 'cuerdas' si alguna nota tuvo que pasarse a otra cuerda para caber, o '' si una nota no existe en el instrumento: entonces
 // el riff no se toca.
 const riffSm = (r) => { const kind = kindOf(r.inst); return kind === 'guitarra' || kind === 'bajo' ? stringMidis(kind, r.tuning) : null; };
+// o es lo que da moveRiff. Regresa lo que hay que avisar: {cross: cambió de cuerdas, home: regresó a su tablatura de antes,
+// open: perdió cuerdas al aire, wide: algún acorde quedó muy abierto, lost: posiciones que no cabían y se quitaron}.
 function saveShift(r, o) {
+  const warn = RF.moveWarn(r.notes, o.notes), had = (r.alts || []).length, home = !!o.home;
   writeRiff(r.id, 'steps', o.steps, 0); writeRiff(r.id, 'notes', o.notes, 0);
-  if ((r.alts || []).length) writeRiff(r.id, 'alts', o.alts, 0);
+  if (had || o.alts.length) writeRiff(r.id, 'alts', o.alts.length ? o.alts : { __del: 1 }, 0);
   if (o.harm) writeRiff(r.id, 'harm', o.harm, 0);
+  if (o.back) writeRiff(r.id, 'back', o.back, 0); else if (r.back) writeRiff(r.id, 'back', { __del: 1 }, 0);
+  return { cross: !!o.moved && !home, home, open: !home && warn.open, wide: !home && warn.wide, lost: o.lost || 0 };
 }
 const saveLag = (r, lag) => { if ((r.lag || 0) !== lag) writeRiff(r.id, 'lag', lag || { __del: 1 }, 0); };
 // Un riff movido a mano n medios tonos (los botones Tono de su menú). Si le debía algo a la canción, eso se descuenta.
+// Regresa lo que da saveShift, o null si una nota no existe en el instrumento: entonces el riff no se toca.
 function shiftRiff(r, n) {
-  const o = RF.transposeRiff(r, n, riffSm(r)); if (!o) return '';
-  saveLag(r, RF.lagAfter(r.lag, n)); saveShift(r, o);
-  return o.moved ? 'cuerdas' : 'ok';
+  const f = RF.handMove(r, n, riffSm(r)); if (!f) return null;
+  saveLag(r, f.lag);
+  return { ...saveShift(r, f.out), paid: f.paid };
 }
-// Un riff siguiendo a la canción n medios tonos. El que no cabe se queda y apunta lo que debe (lag), para moverse junto con
-// la siguiente transposición: así, al regresar el tono, no queda fuera del tono de la canción.
+// Un riff siguiendo a la canción n medios tonos. El que no cabe abajo se va una octava arriba (y al revés) y queda debiendo
+// esa octava; el que no cabe en ninguna se queda y apunta lo que debe (lag), para moverse con la siguiente transposición.
+// Regresa lo que da saveShift más {stuck: quedó fuera de tono, oct: +1 o -1 si se fue a la otra octava}.
 function followRiff(r, n) {
-  const f = RF.followSong(r, n, riffSm(r));
-  saveLag(r, f.lag); if (f.out) saveShift(r, f.out);
-  return f.lag ? '' : f.out && f.out.moved ? 'cuerdas' : 'ok';
+  const f = RF.followSong(r, n, riffSm(r)), was = r.lag || 0;
+  saveLag(r, f.lag);
+  const w = f.out ? saveShift(r, f.out) : { cross: false, home: false, open: false, wide: false, lost: 0 };
+  return { ...w, stuck: f.lag % 12 !== 0, oct: f.oct && was !== f.lag ? (f.lag < 0 ? 1 : -1) : 0, paid: !!f.out && !f.lag && was % 12 === 0 && was !== 0 }; // la octava se avisa cuando brinca, no en cada cambio
 }
-// Cuánto quedó un riff fuera del tono de la canción, en palabras.
-const lagWords = (lag) => { const k = Math.abs(lag); return (k === 1 ? '1 medio tono' : k + ' medios tonos') + (lag < 0 ? ' arriba' : ' abajo'); };
+// Los avisos de un movimiento, en palabras. list: [[nombre del riff, lo que regresó saveShift]].
+function moveNotes(list) {
+  const names = (k) => list.filter(([, w]) => w && w[k]).map(([nm]) => nm).join(', '), out = [];
+  if (names('cross')) out.push('Cambió de cuerdas para caber: ' + names('cross'));
+  if (names('home')) out.push('Regresó a su tablatura de antes: ' + names('home'));
+  if (names('open')) out.push('Perdió cuerdas al aire: ' + names('open'));
+  if (names('wide')) out.push('Quedó con un acorde de 5 trastes o más: ' + names('wide'));
+  if (names('lost')) out.push('Se quitó una posición que no cabía (regresa al volver al tono): ' + names('lost'));
+  if (names('paid')) out.push('Regresó a su octava: ' + names('paid'));
+  return out;
+}
+// Lo que un riff le debe a la canción, en palabras: fuera de tono (no cabía en ninguna octava) o solo fuera de su octava.
+function lagHTML(lag) {
+  const k = Math.abs(lag % 12);
+  if (!k) return `<p class="lag oct">Está una octava ${lag < 0 ? 'arriba' : 'abajo'} de su lugar: ahí no cabía en el instrumento. Está en el tono de la canción y regresa solo a su octava cuando quepa.</p>`;
+  return `<p class="lag">Quedó ${esc(k === 1 ? '1 medio tono' : k + ' medios tonos')} ${lag < 0 ? 'arriba' : 'abajo'} de la canción: el instrumento no tiene la nota para ${lag < 0 ? 'bajarlo' : 'subirlo'}. Se acomoda solo cuando el tono vuelva a caber.</p>`;
+}
 function riffClick(e) {
   const b = e.target.closest('button'); if (!b || !b.closest('#riffs')) return;
   if (b.id === 'rfnew') return newRiff();
@@ -280,7 +315,7 @@ function riffClick(e) {
   if (a === 'edit') return editRiff(r);
   if (a === 'more') { rfMore = rfMore === r.id ? null : r.id; paintRiffs(); return; }
   if (a === 'mid' || a === 'xml') return exportRiff(r, a);
-  if (a === 'tdn' || a === 'tup') { const n = a === 'tup' ? 1 : -1, how = shiftRiff(r, n); if (!how) return toast('No se puede: el instrumento no tiene una nota tan ' + (n > 0 ? 'aguda' : 'grave')); paintRiffs(); return toast(r.name + ': medio tono ' + (n > 0 ? 'arriba' : 'abajo') + (how === 'cuerdas' ? '. Cambió de cuerdas para caber' : '')); }
+  if (a === 'tdn' || a === 'tup') { const n = a === 'tup' ? 1 : -1, nm = r.name, w = shiftRiff(r, n); if (!w) return toast('No se puede: el instrumento no tiene una nota tan ' + (n > 0 ? 'aguda' : 'grave')); paintRiffs(); const more = moveNotes([[nm, w]]).map((t) => t.replace(': ' + nm, '')); return toast(nm + ': medio tono ' + (n > 0 ? 'arriba' : 'abajo') + (more.length ? '. ' + more.join('. ') : ''), more.length ? 6000 : 2600); }
   if (a === 'rename') {
     const v = it.querySelector('.rfmore input').value.trim().slice(0, 40);
     if (v && v !== r.name) { if (riffsOf(S.tab).some((x) => x.id !== r.id && x.name.toUpperCase() === v.toUpperCase())) return toast('Ya hay un riff con ese nombre'); writeRiff(r.id, 'name', v, 0); }
@@ -914,12 +949,16 @@ function transpose(n) {
   S.secs.forEach((x) => { const ch = {}; Object.entries(x.chords || {}).forEach(([id, v]) => (ch[id] = T.toks(v).map((t) => T.trTok(t, n, nk)).join(' '))); x.chords = ch; S.store.updateSection(S.bandId, S.songId, x.id, { chords: ch }).catch(failed); markReview(x.id, x.barIds || []); });
   // Los riffs de todos los instrumentos suben o bajan con la canción. El que no cabe en el brazo se queda y se avisa.
   closeRiffEditor(); stopRiff();
-  const stuck = [], crossed = [];
-  S.riffs.slice().forEach((r) => { if (!riffSm(r)) return; const how = followRiff(r, n); // los ritmos de batería no tienen tono
-    if (!how) stuck.push(r.name); else if (how === 'cuerdas') crossed.push(r.name); });
+  const stuck = [], moves = [], octs = [];
+  S.riffs.slice().forEach((r) => { if (!riffSm(r)) return; const w = followRiff(r, n); // los ritmos de batería no tienen tono
+    if (w.stuck) stuck.push(r.name); else moves.push([r.name, w]);
+    if (w.oct) octs.push(r.name + (w.oct > 0 ? ' (arriba)' : ' (abajo)')); });
+  const notes = moveNotes(moves);
+  if (octs.length) notes.unshift('No cabía y se fue una octava aparte, en el mismo tono: ' + octs.join(', '));
+  if (stuck.length) notes.push('No se movió ' + stuck.join(', ') + ': el instrumento no tiene esa nota en ninguna octava. Se acomoda solo cuando el tono vuelva a caber');
   clearTimeout(keyT); keyT = 0; // el tono ya lo pone la transposición: no se vuelve a adivinar por haber movido los riffs
   writeSong('key', nk, 0, false); undoStack.length = 0;
-  renderSong(false); toast('Transpuesto a ' + nk + (crossed.length ? '. Cambió de cuerdas para caber: ' + crossed.join(', ') : '') + (stuck.length ? '. No se movió ' + stuck.join(', ') + ': el instrumento no tiene esa nota. Se acomoda solo cuando el tono vuelva a caber' : ''), stuck.length || crossed.length ? 6000 : 2600);
+  renderSong(false); toast('Transpuesto a ' + nk + (notes.length ? '. ' + notes.join('. ') : ''), notes.length ? 7000 : 2600);
 }
 function nextOrder(i) { const a = S.secs[i]?.order || 0, b = S.secs[i + 1]?.order; return b == null ? a + 1000 : (a + b) / 2; }
 async function secOp(a, id, btn) {

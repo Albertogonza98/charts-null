@@ -58,14 +58,26 @@ export function cleanRiff(x) {
   if (drum) return out; // un ritmo de batería no tiene tono: ni segunda voz, ni otras posiciones, ni deuda con la canción
   const h = x.harm;
   if (h && typeof h === 'object' && typeof h.iv === 'string' && h.iv !== 'no' && Object.hasOwn(HIV, h.iv) && ROOTS.includes(h.root) && typeof h.scale === 'string' && Object.hasOwn(SCALES, h.scale)) out.harm = { iv: h.iv, root: h.root, scale: h.scale };
-  const alts = [];
-  for (const a of Array.isArray(x.alts) ? x.alts.slice(0, 64) : []) {
-    if (!a || typeof a !== 'object' || alts.length >= MAXALTS) continue;
-    if (Object.hasOwn(a, 'steps')) alts.push({ steps: (Array.isArray(a.steps) ? a.steps.slice(0, MAXCOLS) : []).map((st) => stepOf(st, n)) });
-    else alts.push({ df: isInt(a.df) && Math.abs(a.df) <= MAXFRET ? a.df : 0, ds: isInt(a.ds) && Math.abs(a.ds) < n ? a.ds : 0 });
-  }
+  const altsOf = (list) => {
+    const alts = [];
+    for (const a of Array.isArray(list) ? list.slice(0, 64) : []) {
+      if (!a || typeof a !== 'object' || alts.length >= MAXALTS) continue;
+      if (Object.hasOwn(a, 'steps')) alts.push({ steps: (Array.isArray(a.steps) ? a.steps.slice(0, MAXCOLS) : []).map((st) => stepOf(st, n)) });
+      else alts.push({ df: isInt(a.df) && Math.abs(a.df) <= MAXFRET ? a.df : 0, ds: isInt(a.ds) && Math.abs(a.ds) < n ? a.ds : 0 });
+    }
+    return alts;
+  };
+  const alts = altsOf(x.alts);
   if (alts.length) out.alts = alts;
   if (lagOf(x.lag)) out.lag = x.lag;
+  // La tablatura guardada para regresar tras un cambio de cuerdas: con la misma limpieza que el riff.
+  const b = x.back;
+  if (b && typeof b === 'object' && isInt(b.n) && b.n !== 0 && Math.abs(b.n) <= 48 && Array.isArray(b.steps) && Array.isArray(b.notes)) {
+    const bc = {};
+    for (const q of b.notes.slice(0, 4096)) if (q && typeof q === 'object' && isInt(q.p) && q.p >= 0 && q.p < bars * 16 && isInt(q.s) && q.s >= 0 && q.s < n && fretOk(q.f)) bc[q.p + ',' + q.s] = q.f;
+    out.back = { n: b.n, steps: b.steps.slice(0, MAXCOLS).map((st) => stepOf(st, n)), notes: cellsToNotes(bc) };
+    const ba = altsOf(b.alts); if (ba.length) out.back.alts = ba;
+  }
   return out;
 }
 // Una pisada con solo las cuerdas que existen y trastes válidos.
@@ -377,56 +389,142 @@ export const harmLabel = (h) => (h && Object.hasOwn(HIV, h.iv) && Object.hasOwn(
 // El riff n medios tonos arriba (o abajo). Cada nota se mueve n trastes en su misma cuerda. Si alguna no cabe (quedaría debajo
 // del traste 0 o arriba del 24) las notas se pasan a las cuerdas de al lado conservando su altura: primero todo el riff junto,
 // para que la mano no brinque, y si no hay un cambio que le sirva a todo, cada acorde con el menor que le sirva. sm es la
-// altura de cada cuerda al aire. Se mueven las pisadas, el resultado y las posiciones escritas a mano; las posiciones movidas
-// ({df, ds}) siguen solas al riff, y el tono de la segunda voz sube igual.
-// Regresa {steps, notes, alts, harm, moved} (harm null si no hay segunda voz; moved si algo cambió de cuerda), o null si una
-// nota no existe en el instrumento: entonces no se mueve nada.
+// altura de cada cuerda al aire. Se mueven las pisadas, el resultado y las posiciones, y el tono de la segunda voz sube igual.
+// Lo que no es el riff no lo bloquea: una pisada que ya no está en el resultado, o una posición escrita a mano, se mueve por
+// su cuenta (si no cabe, una octava aparte); la pisada que ni así cabe se queda como está y la posición se quita (lost las
+// cuenta). Una posición movida ({df, ds}) sigue sola al riff mientras no pierda notas; si las pierde, o el riff cambió de
+// cuerdas y ya no suena lo mismo, se mueve desde donde estaba y queda escrita a mano.
+// Regresa {steps, notes, alts, harm, moved} (harm null si no hay segunda voz; moved si algo cambió de cuerda; lost solo si se
+// quitó alguna posición; bent solo si algo de lo que acompaña al riff dejó de ser la misma figura: se fue a otra octava, se
+// quedó, se quitó o pasó a estar escrito a mano), o null si una nota del riff no existe en el instrumento: entonces no se
+// mueve nada.
 export function transposeRiff(r, n, sm) {
   if (!isInt(n) || !Array.isArray(sm) || !sm.length || !sm.every(isInt)) return null;
-  const N = sm.length, dss = [0];
-  for (let d = 1; d < N; d++) dss.push(n < 0 ? -d : d);
-  for (let d = 1; d < N; d++) dss.push(n < 0 ? d : -d);
-  const at = (fig, ds) => { const o = {}; for (const k in fig) { const s = +k + ds; if (s < 0 || s >= N) return null; const f = sm[+k] + fig[k] + n - sm[s]; if (!fretOk(f)) return null; o[s] = f; } return o; };
-  const plan = (figs) => {
-    for (const ds of dss) { const out = figs.map((g) => at(g, ds)); if (out.every(Boolean)) return { out, moved: ds !== 0 }; }
+  const N = sm.length, oct = n > 0 ? n - 12 : n + 12;
+  const dssOf = (k) => { const a = [0]; for (let d = 1; d < N; d++) a.push(k < 0 ? -d : d); for (let d = 1; d < N; d++) a.push(k < 0 ? d : -d); return a; };
+  const at = (fig, ds, k) => { const o = {}; for (const q in fig) { const z = +q + ds; if (z < 0 || z >= N) return null; const f = sm[+q] + fig[q] + k - sm[z]; if (!fretOk(f)) return null; o[z] = f; } return o; };
+  const plan = (figs, k = n) => {
+    const dss = dssOf(k);
+    for (const ds of dss) { const out = figs.map((g) => at(g, ds, k)); if (out.every(Boolean)) return { out, moved: ds !== 0 }; }
     const out = [];
-    for (const g of figs) { let o = null; for (const ds of dss) { o = at(g, ds); if (o) break; } if (!o) return null; out.push(o); }
+    for (const g of figs) { let o = null; for (const ds of dss) { o = at(g, ds, k); if (o) break; } if (!o) return null; out.push(o); }
     return { out, moved: true };
   };
+  let bent = false;
+  const loose = (figs) => { const a = plan(figs); if (a) return a; const b = plan(figs, oct); if (b) bent = true; return b; }; // lo que acompaña al riff: en su tono, en la octava que quepa
   const steps = ((r && r.steps) || []).map((st) => stepOf(st, N)), cols = new Map();
   for (const q of (r && r.notes) || []) { if (!isInt(q.s) || q.s < 0 || q.s >= N || !fretOk(q.f)) return null; if (!cols.has(q.p)) cols.set(q.p, {}); cols.get(q.p)[q.s] = q.f; }
-  const ps = [...cols.keys()].sort((x, y) => x - y), main = plan([...steps, ...ps.map((p) => cols.get(p))]);
+  const ps = [...cols.keys()].sort((x, y) => x - y), figs = ps.map((p) => cols.get(p));
+  // Las pisadas que son del riff: todas si aún no hay resultado; si lo hay, las que aparecen en él.
+  const sig = (g) => Object.keys(g).map(Number).sort((x, y) => x - y).map((q) => q + ':' + g[q]).join(','), inRes = new Set(figs.map(sig));
+  const mine = steps.map((g, i) => (!figs.length || !Object.keys(g).length || inRes.has(sig(g)) ? i : -1)).filter((i) => i >= 0);
+  const main = plan([...mine.map((i) => steps[i]), ...figs]);
   if (!main) return null;
-  let moved = main.moved;
-  const notes = [];
-  ps.forEach((p, i) => { const g = main.out[steps.length + i]; Object.keys(g).map(Number).sort((x, y) => x - y).forEach((s) => notes.push({ p, s, f: g[s] })); });
+  let moved = main.moved, lost = 0;
+  const outSteps = steps.map((g, i) => { if (mine.includes(i)) return g; const o = loose([g]); if (!o) bent = true; return o ? o.out[0] : g; });
+  mine.forEach((i, j) => { outSteps[i] = main.out[j]; });
+  const notes = [], oc = {}, nc = {};
+  ps.forEach((p, i) => { const g0 = figs[i], g = main.out[mine.length + i]; for (const q in g0) oc[p + ',' + q] = g0[q]; Object.keys(g).map(Number).sort((x, y) => x - y).forEach((z) => { notes.push({ p, s: z, f: g[z] }); nc[p + ',' + z] = g[z]; }); });
+  const pit = (cells) => cellsToNotes(cells).map((q) => q.p * 1000 + sm[q.s] + q.f).sort((x, y) => x - y).join(' ');
+  const pitUp = (cells) => cellsToNotes(cells).map((q) => q.p * 1000 + sm[q.s] + q.f + n).sort((x, y) => x - y).join(' ');
   const alts = [];
-  for (const a of (r && r.alts) || []) {
-    if (!(a && Array.isArray(a.steps))) { alts.push({ df: a.df, ds: a.ds }); continue; }
-    const pl = plan(a.steps.map((st) => stepOf(st, N))); if (!pl) return null;
-    alts.push({ steps: pl.out }); moved = moved || pl.moved;
+  for (const a0 of (r && r.alts) || []) {
+    const a = a0 && typeof a0 === 'object' ? a0 : {};
+    if (Array.isArray(a.steps)) { const pl = loose(a.steps.map((st) => stepOf(st, N))); if (pl) { alts.push({ steps: pl.out }); moved = moved || pl.moved; } else lost++; continue; }
+    const keep = { df: a.df, ds: a.ds }, was = altCells(oc, a, N), now = altCells(nc, keep, N);
+    // Sigue sola si el riff no cambió de cuerdas y no perdió notas, o si aun con el cambio suena lo mismo. Una posición que ya
+    // no tenía ninguna nota se deja como está.
+    if (!Object.keys(was.cells).length || (main.moved ? pit(now.cells) === pitUp(was.cells) : now.miss <= was.miss)) { alts.push(keep); continue; }
+    const pl = loose(ps.map((p) => colAt(was.cells, p, N))); bent = true;
+    if (pl) alts.push({ steps: pl.out }); else lost++;
   }
   const h = r && r.harm, i = h ? ROOTS.indexOf(h.root) : -1;
-  return { steps: main.out.slice(0, steps.length), notes, alts, harm: h ? { ...h, root: i < 0 ? h.root : ROOTS[(((i + n) % 12) + 12) % 12] } : null, moved };
+  const out = { steps: outSteps, notes, alts, harm: h ? { ...h, root: i < 0 ? h.root : ROOTS[(((i + n) % 12) + 12) % 12] } : null, moved };
+  if (lost) out.lost = lost;
+  if (bent || lost) out.bent = true;
+  return out;
 }
-// Lo que un riff le debe a la canción: los medios tonos que todavía tiene que moverse para alcanzarla (negativo: le falta
-// bajar). Se apunta cuando la canción se transpone y el riff no cabe en el instrumento; sin esa cuenta, al regresar el tono
-// el riff se movía y quedaba fuera del tono de la canción.
-const lagOf = (v) => (isInt(v) && Math.abs(v) < 12 ? v : 0);
-// El riff siguiendo a la canción n medios tonos: se mueve lo que ya debía más n. {out, lag}: out es lo que da transposeRiff,
-// o null si el riff se queda como está; lag es lo que queda debiendo (0 si alcanzó a la canción). Deber una octava entera
-// es estar otra vez en el tono, así que la cuenta nunca pasa de 11.
+// La tablatura que el riff tenía antes de dejar de ser la misma figura (un cambio de cuerdas, o algo que lo acompaña se fue a
+// otra octava), para regresar a ella: {n, steps, notes, alts}. n es cuánto se ha movido el riff desde entonces. Un cambio de
+// cuerdas no se deshace solo: de regreso el riff cabría en las cuerdas nuevas y ahí se quedaría.
+const backOf = (b) => (b && typeof b === 'object' && isInt(b.n) && b.n !== 0 && Math.abs(b.n) <= 48 && Array.isArray(b.steps) && Array.isArray(b.notes) ? b : null);
+// Un movimiento del riff, a mano o siguiendo a la canción: lo que da transposeRiff más back (lo que queda guardado para
+// regresar, o null; home si el riff volvió a su figura). Mientras haya una tablatura guardada, en cuanto esa misma figura
+// cabe en el tono nuevo (movida solo por trastes, sin cambiar de cuerda) el riff regresa a ella: así no depende del camino. La guardada solo se usa si
+// todavía es este riff (las mismas notas, n medios tonos aparte); si alguien lo editó sin borrarla, se ignora.
+export function moveRiff(r, m, sm) {
+  if (!isInt(m) || !Array.isArray(sm) || !sm.length || !sm.every(isInt)) return null;
+  const N = sm.length, key = (notes, d) => (notes || []).filter((q) => q && isInt(q.s) && q.s >= 0 && q.s < N).map((q) => q.p * 1000 + sm[q.s] + q.f + d).sort((x, y) => x - y).join(' ');
+  let b = backOf(r && r.back);
+  if (b && key(b.notes, b.n) !== key(r && r.notes, 0)) b = null;
+  if (b) {
+    // La figura guardada, movida lo que haga falta. Si cabe sin cambiar de cuerda, esa es la tablatura (con n = 0 es la guardada
+    // tal cual). Las posiciones que no la puedan seguir no la detienen: se acomodan como en cualquier movimiento.
+    const t = b.n + m, o = transposeRiff({ steps: b.steps, notes: b.notes, alts: b.alts || [] }, t, sm);
+    if (o && !o.moved) {
+      const h = r.harm, i = h ? ROOTS.indexOf(h.root) : -1, where = (list) => (list || []).map((q) => q.p + ',' + q.s).sort().join(' ');
+      return { ...o, harm: h ? { ...h, root: i < 0 ? h.root : ROOTS[(((i + m) % 12) + 12) % 12] } : null, moved: where(o.notes) !== where(r.notes), home: true, back: o.bent && t ? { ...b, n: t } : null };
+    }
+  }
+  const o = transposeRiff(r, m, sm); if (!o) return null;
+  let back = null;
+  if (b) { if (b.n + m !== 0 && Math.abs(b.n + m) <= 48) back = { ...b, n: b.n + m }; }
+  else if (o.moved || o.bent) { back = { n: m, steps: (r && r.steps) || [], notes: (r && r.notes) || [] }; if (((r && r.alts) || []).length) back.alts = r.alts; }
+  return { ...o, back };
+}
+// Lo que cambió para la mano al mover un riff, para avisar: open si perdió cuerdas al aire; wide si algún acorde quedó
+// abarcando cinco trastes o más (sin contar las cuerdas al aire) y antes no.
+export function moveWarn(before, after) {
+  const cols = (notes) => { const m = new Map(); for (const q of notes || []) { if (!m.has(q.p)) m.set(q.p, []); m.get(q.p).push(q.f); } return m; };
+  const span = (fs) => { const x = (fs || []).filter((f) => f > 0); return x.length ? Math.max(...x) - Math.min(...x) : 0; };
+  const opens = (notes) => (notes || []).filter((q) => q.f === 0).length, A = cols(before);
+  let wide = false;
+  cols(after).forEach((fs, p) => { if (span(fs) >= 4 && span(A.get(p)) < 4) wide = true; });
+  return { open: opens(after) < opens(before), wide };
+}
+// Lo que un riff le debe a la canción: los medios tonos que todavía tiene que moverse para estar donde le toca (negativo: le
+// falta bajar). Una deuda de 12 exactos es estar en el tono pero en otra octava: pasa cuando el riff no cabía abajo y se fue
+// una octava arriba. Cualquier otra es estar fuera del tono: el riff no cabía en ninguna octava y se quedó.
+const lagOf = (v) => (isInt(v) && v !== 0 && Math.abs(v) < 24 ? v : 0);
+// El riff siguiendo a la canción n medios tonos: se mueve lo que ya debía más n. Si así no cabe, va una octava aparte (mismo
+// tono; queda debiendo esa octava y la paga cuando quepa). {out, lag, oct}: out es lo que da moveRiff, o null si el riff se
+// queda como está; lag es lo que queda debiendo; oct dice si se fue a la otra octava.
 export function followSong(r, n, sm) {
   const lag = lagOf(r && r.lag);
-  if (!isInt(n)) return { out: null, lag };
-  const want = ((lag + n) % 12) || 0;
-  if (!want) return { out: null, lag: 0 };
-  const out = transposeRiff(r, want, sm);
-  return out ? { out, lag: 0 } : { out: null, lag: want };
+  if (!isInt(n)) return { out: null, lag, oct: false };
+  let d = lag + n;
+  while (d >= 24) d -= 12;
+  while (d <= -24) d += 12;
+  if (!d) return { out: null, lag: 0, oct: false };
+  for (const m of [d, d > 0 ? d - 12 : d + 12]) {
+    if (!m) continue;
+    const out = moveRiff(r, m, sm);
+    if (out) return { out, lag: d - m, oct: m !== d };
+  }
+  return { out: null, lag: d, oct: false };
 }
-// Lo que queda debiendo un riff después de moverlo a mano m medios tonos. El que no debía nada sigue sin deber: moverlo a
-// mano es ponerlo en otro tono a propósito.
-export const lagAfter = (lag, m) => (lagOf(lag) && isInt(m) ? ((lagOf(lag) - m) % 12) || 0 : lagOf(lag));
+// El riff movido a mano m medios tonos. Si solo estaba en otra octava, primero se prueba su lugar de verdad: si ya cabe,
+// regresa a su octava (paid). {out, lag, paid}, o null si no se puede mover.
+export function handMove(r, m, sm) {
+  if (!isInt(m)) return null;
+  const l = lagOf(r && r.lag);
+  if (l && !(l % 12)) { const o = moveRiff(r, m + l, sm); if (o) return { out: o, lag: 0, paid: true }; }
+  const out = moveRiff(r, m, sm);
+  return out ? { out, lag: lagAfter(l, m), paid: false } : null;
+}
+// Lo que queda debiendo un riff después de moverlo a mano m medios tonos. El que estaba fuera de tono descuenta lo que se
+// movió, y si con eso quedó en el tono ya no debe nada. Al que no debía nada, o solo estaba en otra octava, moverlo a mano no
+// le cambia la cuenta: es ponerlo donde uno quiere, y la octava que debe la sigue debiendo.
+export function lagAfter(lag, m) {
+  const l = lagOf(lag);
+  if (!(l % 12)) return l;
+  if (!isInt(m)) return 0;
+  let d = l - m;
+  if (!(d % 12)) return 0;
+  while (d >= 24) d -= 12;
+  while (d <= -24) d += 12;
+  return d;
+}
 
 // ---------- batería: la partitura de un ritmo ----------
 // Las figuras de cada compás, una voz con todas las plicas hacia arriba. Cada tiempo (una negra, 4 semicorcheas) se escribe

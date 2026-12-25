@@ -400,7 +400,8 @@ t('transponer: las pisadas y el resultado siguen amarrados aunque cambien de cue
 t('transponer: una nota que el instrumento no tiene no se mueve, y entonces no se mueve nada', () => {
   assert.equal(R.transposeRiff({ steps: [{ 1: 5 }, { 0: 0 }], notes: [{ p: 0, s: 0, f: 0 }] }, -1, SM), null); // más grave que la sexta al aire
   assert.equal(R.transposeRiff({ steps: [], notes: [{ p: 0, s: 5, f: 24 }] }, 1, SM), null);                  // más aguda que el traste 24 de la primera
-  assert.equal(R.transposeRiff({ steps: [], notes: [{ p: 0, s: 1, f: 5 }], alts: [{ steps: [{ 0: 0 }] }] }, -1, SM), null);
+  // Una posición escrita a mano que no cabe ya no detiene al riff (antes daba null): va una octava aparte, en el mismo tono.
+  assert.deepEqual(R.transposeRiff({ steps: [], notes: [{ p: 0, s: 1, f: 5 }], alts: [{ steps: [{ 0: 0 }] }] }, -1, SM), { steps: [], notes: [{ p: 0, s: 1, f: 4 }], alts: [{ steps: [{ 0: 11 }] }], harm: null, moved: false, bent: true });
 });
 t('transponer: un riff vacío, sin segunda voz ni posiciones, o sin afinación no truena', () => {
   assert.deepEqual(R.transposeRiff({ steps: [], notes: [] }, 3, SM), { steps: [], notes: [], alts: [], harm: null, moved: false });
@@ -418,24 +419,27 @@ t('seguir a la canción: el riff que cabe se mueve y no queda debiendo', () => {
   assert.equal(f.lag, 0);
   assert.deepEqual(f.out.notes, [{ p: 0, s: 0, f: 1 }, { p: 4, s: 0, f: 4 }]);
 });
-t('seguir a la canción: el que no cabe se queda y apunta lo que debe; al regresar el tono no se mueve', () => {
-  assert.deepEqual(R.followSong(line(), -1, BASS), { out: null, lag: -1 });
-  assert.deepEqual(R.followSong(line({ lag: -1 }), 1, BASS), { out: null, lag: 0 }); // antes subía y quedaba medio tono arriba de la canción
+// Un riff que no cabe ni abajo ni una octava arriba: usa la cuerda más grave al aire y el último traste de la más aguda.
+const wide = (o) => ({ steps: [{ 0: 0 }, { 3: 24 }], notes: [{ p: 0, s: 0, f: 0 }, { p: 4, s: 3, f: 24 }], ...o });
+const stuck = (f) => ({ out: f.out, lag: f.lag });
+t('seguir a la canción: el que no cabe en ninguna octava se queda y apunta lo que debe; al regresar el tono no se mueve', () => {
+  assert.deepEqual(stuck(R.followSong(wide(), -1, BASS)), { out: null, lag: -1 });
+  assert.deepEqual(stuck(R.followSong(wide({ lag: -1 }), 1, BASS)), { out: null, lag: 0 }); // antes subía y quedaba medio tono arriba de la canción
 });
 t('seguir a la canción: lo que debe se junta, y se paga de un jalón cuando ya cabe', () => {
-  assert.deepEqual(R.followSong(line({ lag: -1 }), -1, BASS), { out: null, lag: -2 });
+  assert.deepEqual(stuck(R.followSong(wide({ lag: -1 }), -1, BASS)), { out: null, lag: -2 });
   const f = R.followSong(line({ lag: -2 }), 5, BASS); // debe bajar 2 y la canción sube 5: sube 3
   assert.equal(f.lag, 0);
   assert.deepEqual(f.out.notes, [{ p: 0, s: 0, f: 3 }, { p: 4, s: 0, f: 6 }]);
 });
-t('seguir a la canción: deber una octava entera es estar otra vez en el tono', () => {
-  assert.deepEqual(R.followSong(line({ lag: -11 }), -1, BASS), { out: null, lag: 0 });
+t('seguir a la canción: deber una octava entera es estar en el tono, pero se recuerda para regresar', () => {
+  assert.deepEqual(stuck(R.followSong(line({ lag: -11 }), -1, BASS)), { out: null, lag: -12 });
 });
 t('seguir a la canción: datos raros no truenan ni inventan deuda', () => {
-  assert.deepEqual(R.followSong(line(), 1.5, BASS), { out: null, lag: 0 });
-  assert.deepEqual(R.followSong(line({ lag: -1 }), 'x', BASS), { out: null, lag: -1 });
-  assert.deepEqual(R.followSong(line({ lag: 40 }), -1, BASS), { out: null, lag: -1 }); // una deuda que no es válida cuenta como cero
-  assert.deepEqual(R.followSong(line(), 1, null), { out: null, lag: 1 });
+  assert.deepEqual(stuck(R.followSong(line(), 1.5, BASS)), { out: null, lag: 0 });
+  assert.deepEqual(stuck(R.followSong(line({ lag: -1 }), 'x', BASS)), { out: null, lag: -1 });
+  assert.deepEqual(stuck(R.followSong(wide({ lag: 40 }), -1, BASS)), { out: null, lag: -1 }); // una deuda que no es válida cuenta como cero
+  assert.deepEqual(stuck(R.followSong(line(), 1, null)), { out: null, lag: 1 });
 });
 t('mover a mano un riff que debe paga su deuda; uno que no debe no queda debiendo', () => {
   assert.equal(R.lagAfter(-2, -1), -1);
@@ -445,10 +449,11 @@ t('mover a mano un riff que debe paga su deuda; uno que no debe no queda debiend
   assert.equal(R.lagAfter(0, 5), 0);
   assert.equal(R.lagAfter(undefined, 5), 0);
 });
-t('limpieza: lo que el riff debe se guarda solo si es un entero entre -11 y 11 que no sea cero', () => {
+t('limpieza: lo que el riff debe se guarda solo si es un entero entre -23 y 23 que no sea cero', () => {
   assert.equal(cl({ lag: -3 }).lag, -3);
   assert.equal(cl({ lag: 11 }).lag, 11);
-  for (const v of [0, 12, -12, 1.5, '2', null, {}, NaN]) assert.equal('lag' in cl({ lag: v }), false);
+  assert.equal(cl({ lag: -12 }).lag, -12); assert.equal(cl({ lag: 23 }).lag, 23); // una octava de deuda: en el tono, fuera de su lugar
+  for (const v of [0, 24, -24, 1.5, '2', null, {}, NaN]) assert.equal('lag' in cl({ lag: v }), false);
   assert.equal('lag' in R.cleanRiff(good()), false);
 });
 
@@ -682,6 +687,120 @@ t('toma única: el último toque un poco tarde no agrega compases; uno después 
   assert.deepEqual(posOf(two), [0, 8, 16, 31]); assert.equal(two.bars, 2);
   const next = take({ times: [0, 1000, 2010], steps: seq(3) });
   assert.deepEqual(posOf(next), [0, 8, 16]); assert.equal(next.bars, 2);
+});
+
+// ---------- correcciones de la auditoría: cambiar de tono ----------
+const G6 = [40, 45, 50, 55, 59, 64]; // guitarra estándar: E A D G B E
+const press = (r, n, sm) => { const f = R.followSong(r, n, sm), o = { ...r, ...(f.out || {}) }; delete o.moved; delete o.lost; delete o.bent; delete o.home; if (f.lag) o.lag = f.lag; else delete o.lag; if (!o.back) delete o.back; if (!o.harm) delete o.harm; return o; };
+const hand = (r, n, sm) => { const f = R.moveRiff(r, n, sm); if (!f) return null; const o = { ...r, ...f }; delete o.moved; delete o.lost; delete o.bent; delete o.home; if (!o.back) delete o.back; if (!o.harm) delete o.harm; return o; };
+const fr = (r) => r.notes.map((q) => q.s + ':' + q.f).join(' ');
+const chordA = () => ({ steps: [{ 1: 0, 2: 2, 3: 2, 4: 2, 5: 0 }], notes: [{ p: 0, s: 1, f: 0 }, { p: 0, s: 2, f: 2 }, { p: 0, s: 3, f: 2 }, { p: 0, s: 4, f: 2 }, { p: 0, s: 5, f: 0 }] });
+t('seguir a la canción: si no cabe abajo sube una octava, y al regresar vuelve a su lugar', () => {
+  const f = R.followSong(line(), -1, BASS);
+  assert.deepEqual(f.out.notes, [{ p: 0, s: 0, f: 11 }, { p: 4, s: 0, f: 14 }]); assert.equal(f.lag, -12); assert.equal(f.oct, true);
+  const back = press(press(line(), -1, BASS), 1, BASS);
+  assert.deepEqual(back.notes, line().notes); assert.equal('lag' in back, false);
+  assert.equal(R.followSong(line(), 1, BASS).oct, false);
+});
+t('seguir a la canción: 12 veces abajo y 12 arriba deja el riff donde estaba y sin deuda', () => {
+  const start = { steps: [{ 0: 0 }, { 0: 0 }, { 0: 3 }, { 0: 5 }], notes: [{ p: 0, s: 0, f: 0 }, { p: 4, s: 0, f: 0 }, { p: 8, s: 0, f: 3 }, { p: 12, s: 0, f: 5 }] };
+  let r = start; const pcs = (x) => x.notes.map((q) => (BASS[q.s] + q.f) % 12);
+  for (let i = 1; i <= 12; i++) { r = press(r, -1, BASS); assert.deepEqual(pcs(r), pcs(start).map((x) => (((x - i) % 12) + 12) % 12)); } // siempre en el tono
+  for (let i = 0; i < 12; i++) r = press(r, 1, BASS);
+  assert.deepEqual(r.notes, start.notes); assert.deepEqual(r.steps, start.steps); assert.equal('lag' in r, false);
+});
+t('mover a mano: la octava que debe la sigue debiendo; uno fuera de tono paga como antes', () => {
+  assert.equal(R.lagAfter(-12, 3), -12); assert.equal(R.lagAfter(12, -1), 12);
+  assert.equal(R.lagAfter(-2, -1), -1); assert.equal(R.lagAfter(-13, -1), 0); assert.equal(R.lagAfter(-13, 1), -14);
+});
+t('mover a mano: el riff que está en otra octava regresa a la suya en cuanto el movimiento lo deja caber', () => {
+  const up = press(line(), -1, BASS); // no cabía abajo: está 11 trastes arriba y debe una octava
+  const a = R.handMove(up, 1, BASS);  // medio tono arriba a mano: su lugar ya es donde empezó
+  assert.deepEqual(a.out.notes, line().notes); assert.equal(a.lag, 0); assert.equal(a.paid, true);
+  const b = R.handMove(up, -1, BASS); // medio tono abajo: su lugar sigue sin existir, se mueve donde está
+  assert.deepEqual(b.out.notes, [{ p: 0, s: 0, f: 10 }, { p: 4, s: 0, f: 13 }]); assert.equal(b.lag, -12); assert.equal(b.paid, false);
+  const c = R.handMove(line(), 2, BASS);
+  assert.deepEqual(c.out.notes, [{ p: 0, s: 0, f: 2 }, { p: 4, s: 0, f: 5 }]); assert.equal(c.lag, 0); assert.equal(c.paid, false);
+  assert.equal(R.handMove(line(), -1, BASS), null); assert.equal(R.handMove(line(), 'x', BASS), null);
+});
+t('regresar: el riff vuelve a su figura en cuanto cabe, aunque haya dado la vuelta por otra octava', () => {
+  let r = chordA(); // La abierto: 12 abajo y 12 arriba
+  for (let i = 0; i < 12; i++) r = press(r, -1, G6);
+  for (let i = 0; i < 12; i++) r = press(r, 1, G6);
+  assert.deepEqual(r.notes, chordA().notes); assert.equal('back' in r, false); assert.equal('lag' in r, false);
+  // una tablatura guardada que ya no es este riff no se usa
+  const odd = { ...hand(chordA(), -1, G6), notes: [{ p: 0, s: 0, f: 9 }], steps: [{ 0: 9 }] };
+  assert.deepEqual(hand(odd, 1, G6).notes, [{ p: 0, s: 0, f: 10 }]);
+});
+t('regresar: una posición que se fue a otra octava o pasó a estar escrita a mano vuelve como estaba', () => {
+  const main = { steps: [{ 1: 5 }, { 1: 8 }], notes: [{ p: 0, s: 1, f: 5 }, { p: 4, s: 1, f: 8 }] };
+  const a = { ...main, alts: [{ steps: [{ 0: 0 }, { 0: 3 }] }, { df: -5, ds: 1 }] }; // la segunda posición tiene una nota en el traste 0
+  const dn = hand(a, -1, BASS);
+  assert.deepEqual(dn.alts, [{ steps: [{ 0: 11 }, { 0: 14 }] }, { steps: [{ 1: 4 }, { 1: 7 }] }]); assert.equal(dn.back.n, -1); // la segunda ya no cabe en su cuerda: mismas notas en la de al lado
+  assert.deepEqual(hand(dn, 1, BASS).alts, a.alts);
+});
+t('regresar: un riff que cambió de cuerdas vuelve a su tablatura con el movimiento contrario', () => {
+  const dn = hand(chordA(), -1, G6);
+  assert.equal(fr(dn), '0:4 1:6 2:6 3:5 4:4'); assert.equal(dn.back.n, -1); assert.deepEqual(dn.back.notes, chordA().notes);
+  const up = hand(dn, 1, G6);
+  assert.deepEqual(up.notes, chordA().notes); assert.deepEqual(up.steps, chordA().steps); assert.equal('back' in up, false);
+});
+t('regresar: también después de varios pasos, y de paso en paso', () => {
+  const two = hand(hand(chordA(), -1, G6), -1, G6);
+  assert.equal(fr(two), '0:3 1:5 2:5 3:4 4:3'); assert.equal(two.back.n, -2);
+  assert.deepEqual(hand(two, 2, G6).notes, chordA().notes);
+  const one = hand(two, 1, G6); assert.equal(one.back.n, -1);
+  const zero = hand(one, 1, G6); assert.deepEqual(zero.notes, chordA().notes); assert.equal('back' in zero, false);
+  // la canción hace lo mismo: baja 2 y sube 2
+  let r = chordA(); for (const n of [-1, -1, 1, 1]) r = press(r, n, G6);
+  assert.deepEqual(r.notes, chordA().notes); assert.equal('back' in r, false); assert.equal('lag' in r, false);
+});
+t('regresar: sin cambio de cuerdas no se guarda nada', () => {
+  const r = { steps: [{ 0: 3 }, { 0: 5 }], notes: [{ p: 0, s: 0, f: 3 }, { p: 4, s: 0, f: 5 }] };
+  assert.equal('back' in hand(r, 2, G6), false);
+  assert.equal(R.moveRiff(r, 1.5, G6), null); assert.equal(R.moveRiff(r, 1, null), null);
+});
+t('limpieza: la tablatura guardada para regresar queda con la forma esperada, o no queda', () => {
+  const b = cl({ back: { n: -1, steps: [{ 1: 0, 9: 3, x: 1 }, 'x'], notes: [{ p: 0, s: 1, f: 0 }, { p: 0, s: 9, f: 1 }, { p: 999, s: 0, f: 1 }, null], alts: [{ df: 2, ds: 0 }, 5], extra: 1 } }).back;
+  assert.deepEqual(b, { n: -1, steps: [{ 1: 0 }, {}], notes: [{ p: 0, s: 1, f: 0 }], alts: [{ df: 2, ds: 0 }] });
+  for (const v of [null, 5, 'x', { n: 0, steps: [], notes: [] }, { n: 1.5, steps: [], notes: [] }, { n: 99, steps: [], notes: [] }, { steps: [], notes: [] }]) assert.equal('back' in cl({ back: v }), false);
+  assert.equal('back' in R.cleanRiff({ inst: 'Batería', name: 'R', tuning: R.KIT, bars: 1, div: 8, steps: [], notes: [], back: { n: 1, steps: [], notes: [] } }), false);
+});
+t('transponer: una pisada que ya no está en el resultado no bloquea al riff', () => {
+  const r = { steps: [{ 0: 0 }, { 0: 3 }], notes: [{ p: 0, s: 0, f: 3 }, { p: 4, s: 0, f: 5 }] }; // la pisada {0:0} quedó de antes
+  const o = R.transposeRiff(r, -1, BASS);
+  assert.deepEqual(o.notes, [{ p: 0, s: 0, f: 2 }, { p: 4, s: 0, f: 4 }]);
+  assert.deepEqual(o.steps, [{ 0: 11 }, { 0: 2 }]); // la que sobraba no cabe abajo: va una octava arriba
+  assert.equal(R.transposeRiff({ steps: [{ 0: 0 }], notes: [] }, -1, BASS), null); // sin resultado, las pisadas son el riff
+});
+t('transponer: una posición escrita a mano que no cabe va una octava aparte, o se quita y se cuenta; no bloquea', () => {
+  const main = { steps: [{ 1: 5 }, { 1: 8 }], notes: [{ p: 0, s: 1, f: 5 }, { p: 4, s: 1, f: 8 }] };
+  const a = R.transposeRiff({ ...main, alts: [{ steps: [{ 0: 0 }, { 0: 3 }] }] }, -1, BASS);
+  assert.deepEqual(a.notes, [{ p: 0, s: 1, f: 4 }, { p: 4, s: 1, f: 7 }]); assert.deepEqual(a.alts, [{ steps: [{ 0: 11 }, { 0: 14 }] }]); assert.equal(a.lost || 0, 0);
+  const b = R.moveRiff({ ...main, alts: [{ steps: [{ 0: 0 }, { 3: 24 }] }] }, -1, BASS);
+  assert.deepEqual(b.alts, []); assert.equal(b.lost, 1);
+  assert.deepEqual(b.back.alts, [{ steps: [{ 0: 0 }, { 3: 24 }] }]); // con el movimiento contrario regresa
+  assert.deepEqual(hand({ ...main, alts: [{ steps: [{ 0: 0 }, { 3: 24 }] }], ...b }, 1, BASS).alts, [{ steps: [{ 0: 0 }, { 3: 24 }] }]);
+});
+t('transponer: una posición movida sigue sonando las mismas notas que el riff cuando el riff cambia de cuerdas', () => {
+  const r = { steps: [{ 4: 1 }, { 4: 3 }], notes: [{ p: 0, s: 4, f: 1 }, { p: 4, s: 4, f: 3 }], alts: [{ df: 4, ds: -1 }] }; // la posición 2 es el unísono en la cuerda de Sol
+  const pit = (cells) => R.cellsToNotes(cells).map((q) => G6[q.s] + q.f);
+  assert.deepEqual(pit(R.altCells(R.notesToCells(r.notes), r.alts[0], 6).cells), [60, 62]);
+  const o = R.transposeRiff(r, -2, G6);
+  assert.deepEqual(o.notes.map((q) => G6[q.s] + q.f), [58, 60]); assert.equal(o.moved, true);
+  assert.deepEqual(pit(R.altCells(R.notesToCells(o.notes), o.alts[0], 6).cells), [58, 60]); // antes quedaba en 57 y 59
+  const same = R.transposeRiff(r, 2, G6);
+  assert.deepEqual(same.alts, [{ df: 4, ds: -1 }]); // si el riff no cambia de cuerdas, la posición sigue igual
+});
+t('avisos al mover: cuerdas al aire que se pierden y acordes que quedan muy abiertos', () => {
+  const up = R.transposeRiff(chordA(), 1, G6);
+  assert.deepEqual(R.moveWarn(chordA().notes, up.notes), { open: true, wide: false });
+  const pedal = [{ p: 0, s: 0, f: 0 }, { p: 0, s: 1, f: 7 }], pedalUp = [{ p: 0, s: 0, f: 1 }, { p: 0, s: 1, f: 8 }];
+  assert.deepEqual(R.moveWarn(pedal, pedalUp), { open: true, wide: true });
+  const p5 = [{ p: 0, s: 0, f: 3 }, { p: 0, s: 1, f: 5 }];
+  assert.deepEqual(R.moveWarn(p5, p5.map((q) => ({ ...q, f: q.f + 2 }))), { open: false, wide: false });
+  assert.deepEqual(R.moveWarn(pedalUp, pedalUp), { open: false, wide: false }); // ya estaba abierto: no es novedad
+  assert.deepEqual(R.moveWarn(null, null), { open: false, wide: false });
 });
 
 console.log(n + ' pruebas de riffs pasaron');
