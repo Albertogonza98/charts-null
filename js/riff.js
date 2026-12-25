@@ -355,3 +355,88 @@ export function followSong(r, n, sm) {
 // Lo que queda debiendo un riff después de moverlo a mano m medios tonos. El que no debía nada sigue sin deber: moverlo a
 // mano es ponerlo en otro tono a propósito.
 export const lagAfter = (lag, m) => (lagOf(lag) && isInt(m) ? ((lagOf(lag) - m) % 12) || 0 : lagOf(lag));
+
+// ---------- batería: la partitura de un ritmo ----------
+// Las figuras de cada compás, una voz con todas las plicas hacia arriba. Cada tiempo (una negra, 4 semicorcheas) se escribe
+// solo: un golpe dura hasta el siguiente golpe de su tiempo o hasta que el tiempo acaba, y lo que hay antes del primer golpe
+// son silencios. Regresa, por compás, [{p, len, rest: true} | {p, len, heads: [{pos, x, v}]}] con p de 0 a 15 dentro del
+// compás, len en semicorcheas (1, 2, 3 con puntillo, 4) y las cabezas de la más grave a la más aguda (pos: su lugar en el
+// pentagrama; x: platillo; v: tipo de golpe).
+export function drumScore(cells, tuning, bars) {
+  const kit = isKit(tuning) ? tuning : [], n = Math.max(1, Math.min(8, isInt(bars) ? bars : 1)), out = [];
+  for (let b = 0; b < n; b++) {
+    const figs = [];
+    for (let q = 0; q < 4; q++) {
+      const base = q * 4, on = [];
+      for (let i = 0; i < 4; i++) {
+        const heads = [];
+        kit.forEach((c, s) => { const v = cells ? cells[(b * 16 + base + i) + ',' + s] : null; if (hitOk(v)) heads.push({ pos: DRUMS[c][1], x: DRUMS[c][2] === 'x', v }); });
+        if (heads.length) on.push([i, heads.sort((a, z) => a.pos - z.pos)]);
+      }
+      if (!on.length) { figs.push({ p: base, len: 4, rest: true }); continue; }
+      const g = on[0][0];
+      if (g >= 2) figs.push({ p: base, len: 2, rest: true });
+      if (g % 2) figs.push({ p: base + g - 1, len: 1, rest: true });
+      on.forEach(([i, heads], k) => figs.push({ p: base + i, len: (k + 1 < on.length ? on[k + 1][0] : 4) - i, heads }));
+    }
+    out.push(figs);
+  }
+  return out;
+}
+// Lo que hay que trazar para dibujar un compás de drumScore, en unidades propias (la pantalla y el PDF lo escalan):
+// {W, H, prims}, con prims = ['l', x1, y1, x2, y2, grosor, clase] línea, ['e', cx, cy, rx, ry] elipse rellena,
+// ['c', cx, cy, r] círculo hueco, ['t', x, y, texto, tamaño, ancla ('m' centro, 'e' final), clase]. La clase 'g' es gris
+// (pentagrama, nombres, números). lab: ancho reservado a la izquierda para los nombres de las piezas (names: [[nombre, pos]]);
+// clef: si lleva la clave de percusión. Cada semicorchea ocupa el mismo ancho, como en la cuadrícula.
+export const DRUMLAB = 64; // ancho para los nombres de las piezas a la izquierda del pentagrama
+export function drumPrims(figs, { lab = 0, clef = false, names = [] } = {}) {
+  const hs = 5, cw = 20, X0 = lab + (clef ? 20 : 6), W = X0 + 16 * cw + 4, yOf = (pos) => (20.5 - pos) * hs, H = yOf(-6.5), yb = yOf(14), ST = 3.9, P = [];
+  const L = (x1, y1, x2, y2, w, c) => P.push(['l', x1, y1, x2, y2, w, c || '']);
+  const xs = (p) => X0 + (p + 0.5) * cw;
+  for (let k = 0; k <= 8; k += 2) L(lab, yOf(k), W - 1, yOf(k), 0.8, 'g');
+  L(lab, yOf(8), lab, yOf(0), 1); L(W - 1, yOf(8), W - 1, yOf(0), 1.6);
+  if (clef) { L(lab + 8, yOf(6), lab + 8, yOf(2), 2.6); L(lab + 13, yOf(6), lab + 13, yOf(2), 2.6); }
+  // Los nombres van en dos columnas para que no se encimen: junto al pentagrama los de los espacios, más afuera los de las líneas.
+  if (lab) (names || []).forEach(([nm, pos]) => P.push(['t', lab - 5 - (Math.abs(pos) % 2 ? 0 : 31), yOf(pos) + 3, String(nm), 8, 'e', 'g']));
+  for (let q = 0; q < 4; q++) P.push(['t', xs(q * 4), yOf(-5), String(q + 1), 8.5, 'm', 'g']);
+  // silencios: de negra (zigzag), de corchea (un punto y su raya) y de semicorchea (dos puntos)
+  const rest = (x, len) => {
+    const y = yOf(4);
+    if (len === 4) { L(x - 2, y - 8, x + 2.2, y - 3.2, 1.3); L(x + 2.2, y - 3.2, x - 2, y + 1.2, 2.2); L(x - 2, y + 1.2, x + 2, y + 5, 1.3); L(x + 2, y + 5, x - 1.6, y + 8, 1.6); return; }
+    P.push(['e', x - 2.2, y - 2.6, 1.7, 1.7]); L(x - 2.2, y - 1.8, x + 3, y - 3.8, 1.1);
+    if (len === 1) { P.push(['e', x - 3.4, y + 2.4, 1.7, 1.7]); L(x - 3.4, y + 3.2, x + 1.7, y + 1.2, 1.1); L(x + 3, y - 3.8, x - 1.6, y + 10, 1.2); }
+    else L(x + 3, y - 3.8, x - 0.4, y + 6.5, 1.2);
+  };
+  for (let q = 0; q < 4; q++) {
+    const beat = (figs || []).filter((f) => f.p >= q * 4 && f.p < q * 4 + 4), notes = beat.filter((f) => !f.rest && f.heads && f.heads.length), short = notes.filter((f) => f.len < 4);
+    beat.filter((f) => f.rest).forEach((f) => rest(xs(f.p), f.len));
+    notes.forEach((f) => {
+      const x = xs(f.p), low = f.heads[0];
+      let my = yOf(16.6);
+      f.heads.forEach((h) => {
+        const y = yOf(h.pos);
+        if (h.pos === 10) L(x - 7.5, y, x + 7.5, y, 0.8, 'g'); // el crash va sobre una línea adicional
+        if (h.x) { L(x - 3.6, y - 3.6, x + 3.6, y + 3.6, 1.5); L(x - 3.6, y + 3.6, x + 3.6, y - 3.6, 1.5); } else P.push(['e', x, y, 4.7, 3.5]);
+        if (h.v === 3) { P.push(['t', x - 7.8, y + 3.6, '(', 11, 'm', '']); P.push(['t', x + 7.8, y + 3.6, ')', 11, 'm', '']); }
+        if (f.len === 3) P.push(['e', x + 9.2, y - (Math.abs(h.pos) % 2 ? 0 : hs / 2), 1.3, 1.3]); // el puntillo no va sobre la línea
+      });
+      L(x + ST, yOf(low.pos) - (low.x ? 3.6 : 0), x + ST, yb, 1.1);
+      if (f.heads.some((h) => h.v === 4)) { P.push(['c', x, my, 2.5]); my -= 9; }
+      if (f.heads.some((h) => h.v === 2)) P.push(['t', x, my + 4, '>', 12, 'm', '']);
+    });
+    if (short.length > 1) {
+      const sx = short.map((f) => xs(f.p) + ST);
+      L(sx[0], yb, sx[sx.length - 1], yb, 2.8);
+      short.forEach((f, i) => {
+        if (f.len !== 1) return;
+        const nx = short[i + 1], pv = short[i - 1];
+        if (nx && nx.len === 1) L(sx[i], yb + 5.5, sx[i + 1], yb + 5.5, 2.8);
+        else if (!(pv && pv.len === 1)) L(sx[i], yb + 5.5, sx[i] + (nx ? 7 : -7), yb + 5.5, 2.8); // semicorchea sola: un pedacito hacia su vecina
+      });
+    } else if (short.length === 1) { // una sola figura corta en el tiempo: corchete en vez de barra
+      const x = xs(short[0].p) + ST;
+      L(x, yb, x + 6, yb + 8, 1.6); if (short[0].len === 1) L(x, yb + 5.5, x + 6, yb + 13.5, 1.6);
+    }
+  }
+  return { W, H, prims: P };
+}

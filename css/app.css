@@ -320,6 +320,15 @@ body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador
 .rf .nh.ac::before{content:'>';left:50%;top:-7px;transform:translate(-50%,-50%);font-weight:700;font-size:12px;color:var(--red)}
 .rf .nh.op::before{content:'o';left:50%;top:-7px;transform:translate(-50%,-50%);font-size:11px;color:var(--red)}
 .rfed.drum .nod{display:none}
+.rfed:not(.drum) .dro{display:none}
+/* batería: la partitura (un dibujo por compás; se escala al ancho) */
+.rf svg.ds{display:block;width:100%;height:auto;max-width:620px;color:var(--ink)}
+.rf svg.ds line{stroke:currentColor}
+.rf svg.ds line.g{stroke:var(--mut)}
+.rf svg.ds ellipse{fill:currentColor}
+.rf svg.ds circle{fill:none;stroke:currentColor;stroke-width:1.1}
+.rf svg.ds text{fill:currentColor;font-family:Archivo,sans-serif;font-weight:700}
+.rf svg.ds text.g{fill:var(--mut);font-weight:600}
 /* Editor */
 body.rfopen{overflow:hidden}
 .rfed{position:fixed;inset:0;z-index:20;background:var(--paper);overflow-y:auto;-webkit-overflow-scrolling:touch;outline:0}

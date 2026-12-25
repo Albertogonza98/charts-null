@@ -498,4 +498,72 @@ t('nombre de un ritmo nuevo: RITMO A, B... sin repetir; el de un riff sigue igua
   assert.equal(R.riffName(['RIFF A']), 'RIFF B');
 });
 
+// ---------- batería: la partitura de un ritmo ----------
+// Índices de las piezas en R.KIT: 1 bombo, 3 tarola, 7 hi-hat, 8 crash.
+const beatOf = (slots) => { const c = {}; slots.forEach((on, i) => { if (on) c[i + ',3'] = 1; }); return R.drumScore(c, R.KIT, 1)[0].filter((f) => f.p < 4).map((f) => (f.rest ? 'r' : 'n') + f.len); };
+t('partitura: cada tiempo se escribe con las figuras de su patrón', () => {
+  assert.deepEqual(beatOf([0, 0, 0, 0]), ['r4']);             // silencio de negra
+  assert.deepEqual(beatOf([1, 0, 0, 0]), ['n4']);             // negra
+  assert.deepEqual(beatOf([1, 0, 1, 0]), ['n2', 'n2']);       // dos corcheas
+  assert.deepEqual(beatOf([1, 1, 1, 1]), ['n1', 'n1', 'n1', 'n1']);
+  assert.deepEqual(beatOf([1, 0, 1, 1]), ['n2', 'n1', 'n1']);
+  assert.deepEqual(beatOf([1, 1, 0, 1]), ['n1', 'n2', 'n1']);
+  assert.deepEqual(beatOf([1, 0, 0, 1]), ['n3', 'n1']);       // corchea con puntillo y semicorchea
+  assert.deepEqual(beatOf([0, 0, 1, 0]), ['r2', 'n2']);       // silencio de corchea y corchea
+  assert.deepEqual(beatOf([0, 1, 0, 0]), ['r1', 'n3']);
+  assert.deepEqual(beatOf([0, 0, 0, 1]), ['r2', 'r1', 'n1']);
+});
+t('partitura: todos los tiempos de todos los compases suman una negra, con cualquier ritmo', () => {
+  for (let k = 0; k < 40; k++) {
+    const c = {}; for (let i = 0; i < 32; i++) if ((k * 7 + i * 13) % 5 < 2) c[i + ',' + [1, 3, 7][(i + k) % 3]] = 1 + ((i + k) % 4);
+    const sc = R.drumScore(c, R.KIT, 2);
+    assert.equal(sc.length, 2);
+    for (const figs of sc) for (let q = 0; q < 4; q++) assert.equal(figs.filter((f) => f.p >= q * 4 && f.p < q * 4 + 4).reduce((a, f) => a + f.len, 0), 4);
+  }
+});
+t('partitura: los golpes que caen juntos van en una sola figura, de la pieza más grave a la más aguda, cada uno en su lugar', () => {
+  const figs = R.drumScore({ '0,7': 1, '0,1': 2, '4,3': 3, '4,7': 4, '20,8': 1 }, R.KIT, 2);
+  assert.deepEqual(figs[0][0], { p: 0, len: 4, heads: [{ pos: 1, x: false, v: 2 }, { pos: 9, x: true, v: 1 }] });
+  assert.deepEqual(figs[0][1], { p: 4, len: 4, heads: [{ pos: 5, x: false, v: 3 }, { pos: 9, x: true, v: 4 }] });
+  assert.deepEqual(figs[1].filter((f) => !f.rest), [{ p: 4, len: 4, heads: [{ pos: 10, x: true, v: 1 }] }]); // el segundo compás empieza otra vez en 0
+});
+t('partitura: datos raros no truenan y no salen', () => {
+  assert.deepEqual(R.drumScore(null, R.KIT, 1), [[{ p: 0, len: 4, rest: true }, { p: 4, len: 4, rest: true }, { p: 8, len: 4, rest: true }, { p: 12, len: 4, rest: true }]]);
+  assert.equal(R.drumScore({ '0,40': 1, '0,1': 9, 'x': 1 }, R.KIT, 1)[0].every((f) => f.rest), true);
+  assert.equal(R.drumScore({ '0,0': 1 }, STD, 1)[0].every((f) => f.rest), true); // una afinación de cuerdas no es una batería
+  assert.equal(R.drumScore({}, R.KIT, 99).length, 8);
+});
+// Lo que se dibuja: ['l', x1, y1, x2, y2, grosor, clase], ['e', cx, cy, rx, ry] relleno, ['c', cx, cy, r] hueco, ['t', x, y, texto, tamaño, ancla, clase].
+const prims = (c, o) => R.drumPrims(R.drumScore(c, R.KIT, 1)[0], o);
+const thick = (d) => d.prims.filter((q) => q[0] === 'l' && q[5] >= 2.5 && q[1] !== q[3]); // barras de unión: gruesas y no verticales
+t('dibujo: dos corcheas van unidas con una barra; una sola lleva corchete; la negra, nada', () => {
+  assert.equal(thick(prims({ '0,3': 1, '2,3': 1 })).length, 1);
+  assert.equal(thick(prims({ '2,3': 1 })).length, 0);
+  assert.equal(thick(prims({ '0,3': 1 })).length, 0);
+  const two = thick(prims({ '0,3': 1, '2,3': 1 }))[0];
+  assert.equal(two[2], two[4]); assert.ok(two[3] > two[1]); // horizontal, de la primera plica a la segunda
+});
+t('dibujo: cuatro semicorcheas llevan dos barras; semicorchea, corchea y semicorchea llevan una barra y dos pedacitos', () => {
+  const four = thick(prims({ '0,3': 1, '1,3': 1, '2,3': 1, '3,3': 1 })), mix = thick(prims({ '0,3': 1, '1,3': 1, '3,3': 1 }));
+  assert.equal(four.length, 4); // la de arriba completa y tres tramos de la segunda
+  assert.equal(mix.length, 3);
+  const len = (q) => Math.abs(q[3] - q[1]);
+  assert.deepEqual(mix.map(len).sort((a, b) => a - b).slice(0, 2).map((x) => x < 10), [true, true]);
+});
+t('dibujo: punto relleno para tambores, cruz para platillos, y sus marcas', () => {
+  const heads = (d) => d.prims.filter((q) => q[0] === 'e' && q[3] > 3).length;
+  assert.equal(heads(prims({ '0,1': 1, '0,3': 1, '0,7': 1 })), 2); // bombo y tarola; el hi-hat es cruz
+  const d = prims({ '0,7': 4, '4,3': 2, '8,3': 3 });
+  assert.equal(d.prims.filter((q) => q[0] === 'c').length, 1);                                  // hi-hat abierto: circulito
+  assert.deepEqual(d.prims.filter((q) => q[0] === 't' && /[>()]/.test(q[3])).map((q) => q[3]).sort(), ['(', ')', '>']);
+  assert.ok(d.prims.every((q) => q.slice(1).every((v) => typeof v === 'string' || Number.isFinite(v))));
+  assert.ok(d.W > 300 && d.H > 80);
+});
+t('dibujo: los nombres de las piezas y la clave solo van si se piden', () => {
+  const a = prims({ '0,3': 1 }, { lab: 44, clef: true, names: [['Tarola', 5]] }), b = prims({ '0,3': 1 });
+  assert.equal(a.prims.filter((q) => q[0] === 't' && q[3] === 'Tarola').length, 1);
+  assert.equal(b.prims.filter((q) => q[0] === 't' && q[3] === 'Tarola').length, 0);
+  assert.ok(a.W > b.W);
+});
+
 console.log(n + ' pruebas de riffs pasaron');

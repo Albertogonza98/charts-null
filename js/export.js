@@ -96,36 +96,31 @@ function makePdf(c){
 
 // Los riffs de la parte, antes de las secciones: la tablatura (dos compases por renglón) con el nombre de cada acorde arriba.
 // Cada riff trae {name,tuning,bars,parts:[{label,cells,chords}]}: el riff y sus otras posiciones. Regresa la y donde sigue la hoja.
-// Un ritmo de batería como partitura: las cinco líneas, x para platillos y punto para tambores, cada pieza en su lugar.
-// r.drum[s] = [nombre, lugar en el pentagrama (0 es la línea de abajo, cada paso es media línea), cabeza]. Regresa la y que sigue.
+// Un ritmo de batería como partitura. r.score trae, por compás, lo que hay que trazar ({W, H, prims}, ver drumPrims en riff.js):
+// aquí solo se escala y se pasa a jsPDF, dos compases por renglón. Regresa la y que sigue.
 function pdfDrum(d,r,y,{W,H,M}){
-  const LAB=36,bw=(W-2*M-LAB)/2,cw=bw/16,hs=4.4,hh=8*hs,UP=14,rowH=14+UP+hh+hs+15,bars=Math.max(1,Math.min(64,+r.bars||1)),cells=(r.parts&&r.parts[0]&&r.parts[0].cells)||{},pcs=r.drum;
-  const used=new Set(Object.keys(cells).map(k=>+k.split(',')[1]));
+  const sc=(Array.isArray(r.score)?r.score:[]).filter(b=>b&&Array.isArray(b.prims)&&b.W>0&&b.H>0).slice(0,64),bars=sc.length;if(!bars)return y;
+  const k=(W-2*M)/((sc[0].W)+(sc[1]?sc[1].W:sc[0].W)),num=v=>Number.isFinite(+v)?+v:0;
   for(let w=0;w<Math.ceil(bars/2);w++){
+    const rowH=Math.max(sc[w*2].H,sc[w*2+1]?sc[w*2+1].H:0)*k;
     if(y+(w?0:14)+rowH>H-M+6){d.addPage();y=M}
-    if(!w){y+=10;d.setFont('helvetica','bolditalic');d.setFontSize(11.5);const t=lat(r.name);d.setTextColor(170,30,20);d.text(t,M,y);const tw=d.getTextWidth(t);d.setTextColor(110,110,110);d.setFont('helvetica','normal');d.setFontSize(8.5);d.text(lat(bars+(bars===1?' compás':' compases')),M+tw+8,y);y+=4}
-    const nb=Math.min(2,bars-w*2),x0=M+LAB,top=y+14+UP,x1=x0+nb*bw,yOf=pos=>top+(8-pos)*hs;
-    d.setDrawColor(215,215,215);d.setLineWidth(.4);for(let q=1;q<nb*4;q++)if(q%4)d.line(x0+q*4*cw,top,x0+q*4*cw,top+hh);
-    d.setDrawColor(120,120,120);d.setLineWidth(.5);for(let k=0;k<5;k++)d.line(x0,top+k*2*hs,x1,top+k*2*hs);
-    d.setDrawColor(20,20,20);d.setLineWidth(.9);for(let b=0;b<=nb;b++)d.line(x0+b*bw,top,x0+b*bw,top+hh);
-    d.setFont('helvetica','bold');d.setFontSize(5.6);d.setTextColor(110,110,110);
-    pcs.forEach((pc,s)=>{if(used.has(s)&&Array.isArray(pc))d.text(lat(pc[0]),M+LAB-5,yOf(+pc[1])+1.9,{align:'right'})});
-    d.setFont('helvetica','normal');d.setFontSize(6.5);for(let q=0;q<nb*4;q++)d.text(String(q%4+1),x0+(q*4+.5)*cw,top+hh+hs+9,{align:'center'});
-    for(const k of Object.keys(cells)){const[pp,s]=k.split(',').map(Number),i=pp-w*32,pc=pcs[s],v=+cells[k];if(!Number.isInteger(pp)||!Array.isArray(pc)||i<0||i>=nb*16)continue;
-      const x=x0+(i+.5)*cw,ys=yOf(+pc[1]);d.setDrawColor(20,20,20);d.setFillColor(20,20,20);d.setTextColor(20,20,20);
-      if(+pc[1]===10){d.setLineWidth(.5);d.line(x-4,ys,x+4,ys)}
-      if(pc[2]==='x'){d.setLineWidth(.9);d.line(x-2,ys-2,x+2,ys+2);d.line(x-2,ys+2,x+2,ys-2)}else d.ellipse(x,ys,2.6,1.9,'F');
-      if(v===2){d.setFont('helvetica','bold');d.setFontSize(8);d.text('>',x,ys-3.4,{align:'center'})}
-      else if(v===3){d.setFont('helvetica','normal');d.setFontSize(8.5);d.text('(',x-4.6,ys+2.6,{align:'center'});d.text(')',x+4.6,ys+2.6,{align:'center'})}
-      else if(v===4){d.setLineWidth(.6);d.circle(x,ys-5.2,1.5,'S')}}
+    if(!w){y+=10;d.setFont('helvetica','bolditalic');d.setFontSize(11.5);const t=lat(r.name);d.setTextColor(170,30,20);d.text(t,M,y);const tw=d.getTextWidth(t);d.setTextColor(110,110,110);d.setFont('helvetica','normal');d.setFontSize(8.5);d.text(lat(bars+(bars===1?' compás':' compases')),M+tw+8,y);y+=2}
+    let ox=M;
+    for(const b of sc.slice(w*2,w*2+2)){
+      b.prims.forEach(q=>{const g=q[q.length-1]==='g';d.setDrawColor(g?130:20);d.setFillColor(20,20,20);d.setTextColor(g?110:20);
+        if(q[0]==='l'){d.setLineWidth(Math.max(.3,num(q[5])*k));d.line(ox+num(q[1])*k,y+num(q[2])*k,ox+num(q[3])*k,y+num(q[4])*k)}
+        else if(q[0]==='e')d.ellipse(ox+num(q[1])*k,y+num(q[2])*k,num(q[3])*k,num(q[4])*k,'F');
+        else if(q[0]==='c'){d.setLineWidth(.6);d.circle(ox+num(q[1])*k,y+num(q[2])*k,num(q[3])*k,'S')}
+        else if(q[0]==='t'){d.setFont('helvetica',g?'normal':'bold');d.setFontSize(Math.max(4,num(q[4])*k));d.text(lat(q[3]),ox+num(q[1])*k,y+num(q[2])*k,{align:q[5]==='e'?'right':'center'})}});
+      ox+=b.W*k}
     y+=rowH}
   return y+6;
 }
 function pdfRiffs(d,riffs,y,{W,H,M}){
   const LAB=16,bw=(W-2*M-LAB)/2,cw=bw/16,sp=8.5;
-  d.setTextColor(20,20,20);d.setFont('helvetica','bold');d.setFontSize(12.5);d.text(riffs.every(r=>r.drum)?'RITMOS':'RIFFS',M,y+1);y+=8;
+  d.setTextColor(20,20,20);d.setFont('helvetica','bold');d.setFontSize(12.5);d.text(riffs.every(r=>r.score)?'RITMOS':'RIFFS',M,y+1);y+=8;
   riffs.forEach(r=>{
-    if(Array.isArray(r.drum)){y=pdfDrum(d,r,y,{W,H,M});return}
+    if(Array.isArray(r.score)){y=pdfDrum(d,r,y,{W,H,M});return}
     const tun=Array.isArray(r.tuning)?r.tuning:[],n=tun.length,bars=Math.max(1,Math.min(64,+r.bars||1)),hh=(n-1)*sp,rowH=14+hh+15;if(!n)return;
     (r.parts||[]).forEach((p,pi)=>{
       const cells=p.cells||{},rows=Math.ceil(bars/2);

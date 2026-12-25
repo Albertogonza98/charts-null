@@ -40,6 +40,21 @@ export function riffTabHTML({ tuning, bars, div }, cells, v2, chords) {
   return h;
 }
 
+// ---------- batería: la partitura ----------
+// Las piezas que el ritmo usa, con su lugar en el pentagrama, para escribir su nombre a la izquierda.
+export const drumNames = (tuning, cells) => { const used = new Set(Object.keys(cells || {}).map((k) => +k.split(',')[1])); return RF.isKit(tuning) ? tuning.map((c, s) => (used.has(s) ? [RF.DRUMS[c][0], RF.DRUMS[c][1]] : null)).filter(Boolean) : []; };
+const num = (v) => esc(Math.round(v * 100) / 100);
+const svgPrim = (q) => (q[0] === 'l' ? `<line x1="${num(q[1])}" y1="${num(q[2])}" x2="${num(q[3])}" y2="${num(q[4])}" stroke-width="${num(q[5])}"${q[6] === 'g' ? ' class="g"' : ''}/>`
+  : q[0] === 'e' ? `<ellipse cx="${num(q[1])}" cy="${num(q[2])}" rx="${num(q[3])}" ry="${num(q[4])}"/>`
+  : q[0] === 'c' ? `<circle cx="${num(q[1])}" cy="${num(q[2])}" r="${num(q[3])}"/>`
+  : `<text x="${num(q[1])}" y="${num(q[2])}" font-size="${num(q[4])}" text-anchor="${q[5] === 'e' ? 'end' : 'middle'}"${q[6] === 'g' ? ' class="g"' : ''}>${esc(q[3])}</text>`);
+// Un ritmo como partitura de verdad (figuras, plicas, barras y silencios), un dibujo por compás. Solo se lee: se escribe en la cuadrícula.
+export function drumScoreHTML({ tuning, bars }, cells) {
+  const names = drumNames(tuning, cells);
+  return RF.drumScore(cells, tuning, bars).map((figs, b) => { const d = RF.drumPrims(figs, { lab: RF.DRUMLAB, clef: true, names });
+    return `<div class="tb"><svg class="ds" viewBox="0 0 ${num(d.W)} ${num(d.H)}" role="img" aria-label="Compás ${esc(b + 1)} en partitura">${d.prims.map(svgPrim).join('')}</svg></div>`; }).join('');
+}
+
 // ---------- clic y nota guía ----------
 // Suenan por el mismo motor de audio que las notas (sound.js). ensureAc() lo pide y, si estaba detenido, lo reactiva.
 let ac = null;
@@ -186,6 +201,8 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   </div>
   <p class="help">Para acomodar en el tiempo: arrastra una nota a su casilla. Para mover varias, arrastra sobre los números (1 · + ·) para seleccionar el tramo y luego arrastra el tramo.</p>
   <p id="re-empty" class="help"></p>
+  <p class="help dro">Así se lee en partitura (se actualiza sola; se corrige en la cuadrícula de abajo):</p>
+  <div id="re-score" class="tabs2 dro"></div>
   <div id="re-passes" class="ctl"></div>
   <p id="re-log" class="help"></p>
   <div id="re-tab" class="tabs2"></div>
@@ -376,6 +393,7 @@ ${drum ? `<p class="help foot">Paso 1: elige el tipo de golpe y toca la casilla 
     if (sel && sel.g === 't' && sel.b >= R.bars * R.div) sel = null;
     $('steps').innerHTML = stepsHTML();
     $('tab').innerHTML = tabHTML();
+    $('score').innerHTML = drum ? drumScoreHTML(R, R.cells) : '';
     $('log').textContent = R.log && Math.abs(R.log.off || 0) > 15 ? 'Tus toques venían parejos ' + Math.abs(R.log.off) + ' ms ' + (R.log.off > 0 ? 'tarde' : 'antes') + ' respecto al clic; lo compensé.' : '';
     $('passes').innerHTML = P.multi && Array.isArray(R.passes) && R.passes.length > 1
       ? '<label>Vuelta usada</label>' + R.passes.map((a, i) => `<button type="button" data-i="${esc(i)}"${i === R.pick ? ' class="pri"' : ''}>${esc(i + 1)}${i === R.best ? ' (la más pareja)' : ''} · ${esc(a.length)} notas</button>`).join('') : '';
