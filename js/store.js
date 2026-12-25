@@ -2,6 +2,8 @@
 // Con Firebase configurado usa Firestore + login de Google.
 // Sin configurar, usa un modo de prueba que guarda solo en este navegador.
 
+import { cleanRiff } from './riff.js';
+
 const FB = 'https://www.gstatic.com/firebasejs/10.14.1/';
 export const DEFAULT_INSTRUMENTS = ['Batería', 'Guitarra', 'Bajo', 'Voz', 'Teclados'];
 
@@ -129,7 +131,7 @@ async function fireStore(cfg) {
     updateSong: (b, s, patch) => F.updateDoc(songRef(b, s), conv(patch)),
     async deleteSong(b, s) {
       const batch = F.writeBatch(db);
-      for (const sub of ['sections', 'presence', 'parts']) {
+      for (const sub of ['sections', 'presence', 'parts', 'riffs']) {
         const q = await F.getDocs(F.collection(songRef(b, s), sub));
         q.docs.forEach((d) => batch.delete(d.ref));
       }
@@ -143,6 +145,11 @@ async function fireStore(cfg) {
     deleteSection: (b, s, id) => F.deleteDoc(F.doc(songRef(b, s), 'sections', id)),
     watchParts: (b, s, cb, err) => F.onSnapshot(F.collection(songRef(b, s), 'parts'), (q) => cb(list(q)), err || (() => {})),
     updatePart: (b, s, id, patch) => F.setDoc(F.doc(songRef(b, s), 'parts', id), nest(patch, (v) => (v && typeof v === 'object' && v.__del ? F.deleteField() : v)), { merge: true }),
+    // Riffs: llegan limpios (cleanRiff) y con el id del documento. Los cambios reemplazan campos enteros y fallan si el riff ya no existe.
+    watchRiffs: (b, s, cb, err) => F.onSnapshot(F.collection(songRef(b, s), 'riffs'), (q) => cb(q.docs.map((d) => cleanRiff({ ...d.data(), id: d.id })).filter(Boolean)), err || (() => {})),
+    createRiff: (b, s, id, data) => F.setDoc(F.doc(songRef(b, s), 'riffs', id), data),
+    updateRiff: (b, s, id, patch) => F.updateDoc(F.doc(songRef(b, s), 'riffs', id), conv(patch)),
+    deleteRiff: (b, s, id) => F.deleteDoc(F.doc(songRef(b, s), 'riffs', id)),
     setPresence: (b, s, uid, data) => F.setDoc(F.doc(songRef(b, s), 'presence', uid), { ...data, at: Date.now() }),
     watchPresence: (b, s, cb) => F.onSnapshot(F.collection(songRef(b, s), 'presence'), (q) => cb(list(q)), () => {}),
   };
@@ -206,6 +213,11 @@ function localStore() {
     async deleteSection(b, s, id) { delTree('bands/' + b + '/songs/' + s + '/sections/' + id); },
     watchParts: (b, s, cb) => watch(() => cb(kids('bands/' + b + '/songs/' + s + '/parts'))),
     async updatePart(b, s, id, patch) { const p = 'bands/' + b + '/songs/' + s + '/parts/' + id; if (!docs[p]) docs[p] = {}; return upd(p, patch); },
+    watchRiffs: (b, s, cb) => watch(() => { const col = 'bands/' + b + '/songs/' + s + '/riffs';
+      cb(Object.keys(docs).filter((p) => p.startsWith(col + '/') && !p.slice(col.length + 1).includes('/')).map((p) => cleanRiff({ ...JSON.parse(JSON.stringify(docs[p])), id: p.slice(col.length + 1) })).filter(Boolean)); }),
+    async createRiff(b, s, id, data) { docs['bands/' + b + '/songs/' + s + '/riffs/' + id] = JSON.parse(JSON.stringify(data)); fire(); },
+    updateRiff: (b, s, id, patch) => upd('bands/' + b + '/songs/' + s + '/riffs/' + id, patch),
+    async deleteRiff(b, s, id) { delTree('bands/' + b + '/songs/' + s + '/riffs/' + id); },
     async setPresence() {},
     watchPresence: () => () => {},
   };

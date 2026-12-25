@@ -46,4 +46,28 @@ await ta('modo de prueba: una ruta peligrosa no contamina y las secciones llegan
   await st.updateSection(b, s, secs[0].id, { 'chords.__proto__.__del': 1, 'chords.ok1': 'C' });
   assert.equal((await new Promise((r) => st.watchSections(b, s, r)))[0].chords.ok1, 'C');
 });
+await ta('modo de prueba: los riffs se guardan, llegan limpios y un riff borrado no vuelve', async () => {
+  const st = await makeStore(null);
+  const b = await st.createBand('B', { uid: 'local', name: 'yo' }, 'Guitarra');
+  const s = await st.createSong(b, { title: 'T' }, []);
+  const riffs = () => new Promise((r) => st.watchRiffs(b, s, r));
+  const base = { inst: 'Guitarra', name: 'RIFF A', order: 1, tuning: ['E', 'A', 'D', 'G', 'B', 'E'], bars: 2, div: 8 };
+  await st.createRiff(b, s, 'r1', { ...base, steps: [{ 0: 3 }], notes: [{ p: 0, s: 0, f: 3 }, { p: 1, s: 0, f: 99 }], id: 'otro', evil: '<b>' });
+  let l = await riffs();
+  assert.equal(l.length, 1); assert.equal(l[0].id, 'r1');                 // el id es el del documento, no un campo id que traiga adentro
+  assert.deepEqual(l[0].notes, [{ p: 0, s: 0, f: 3 }]); assert.equal('evil' in l[0], false);
+  await st.createRiff(b, s, 'r2', { inst: 5, name: 'x' });                // inservible: no se lista
+  assert.equal((await riffs()).length, 1);
+  await st.updateRiff(b, s, 'r1', { steps: [{ 1: 5 }], harm: { iv: '3u', root: 'E', scale: 'mix' } });
+  l = await riffs(); assert.deepEqual(l[0].steps, [{ 1: 5 }]); assert.deepEqual(l[0].harm, { iv: '3u', root: 'E', scale: 'mix' });
+  await st.updateRiff(b, s, 'r1', { harm: { __del: 1 } });
+  assert.equal('harm' in (await riffs())[0], false);
+  await st.deleteRiff(b, s, 'r1');
+  await assert.rejects(st.updateRiff(b, s, 'r1', { name: 'vuelve' }));    // escribir tarde en un riff borrado falla y no lo recrea
+  assert.equal((await riffs()).length, 0);
+  await st.createRiff(b, s, 'r3', { ...base, steps: [], notes: [] });
+  assert.equal((await riffs()).length, 1);
+  await st.deleteSong(b, s);
+  assert.equal((await riffs()).length, 0);
+});
 console.log(`\n${n} pruebas pasaron`);

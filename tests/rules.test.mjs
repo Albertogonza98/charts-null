@@ -19,6 +19,7 @@ async function seed() {
     await setDoc(doc(d, 'bands/b1/songs/s1'), { title: 'T' });
     await setDoc(doc(d, 'bands/b1/songs/s1/sections/x1'), { name: 'Intro' });
     await setDoc(doc(d, 'bands/b1/songs/s1/parts/p1'), { inst: 'Bajo' });
+    await setDoc(doc(d, 'bands/b1/songs/s1/riffs/r1'), { inst: 'Bajo', name: 'RIFF A' });
   });
 }
 const db = (uid) => (uid ? env.authenticatedContext(uid) : env.unauthenticatedContext()).firestore();
@@ -100,5 +101,15 @@ await t('DENY', 'admin crea una invitación con el gen viejo', () => invite('adm
 await t('ALLOW', 'admin crea una invitación nueva', () => invite('adm', 'n6', { gen: 1 }), kicked);
 await t('ALLOW', 'alguien nuevo entra con una invitación creada después', () => join('new', 'n6'), async () => { await kicked(); await invite('adm', 'n6', { gen: 1 }); });
 await t('ALLOW', 'admin quita a un segundo integrante', () => kick('adm', 'new', 2), async () => { await kicked(); await invite('adm', 'n6', { gen: 1 }); await join('new', 'n6'); });
+console.log('--- riffs: subcolección de la canción, la misma regla que secciones y partes');
+const riff = (uid, id = 'r1') => doc(db(uid), 'bands/b1/songs/s1/riffs/' + id);
+await t('ALLOW', 'integrante lee un riff', () => getDoc(riff('mem')));
+await t('ALLOW', 'integrante lista los riffs', () => getDocs(collection(db('mem'), 'bands/b1/songs/s1/riffs')));
+await t('ALLOW', 'integrante crea un riff', () => setDoc(riff('mem', 'r2'), { inst: 'Bajo', name: 'RIFF B' }));
+await t('ALLOW', 'integrante cambia un riff', () => updateDoc(riff('mem'), { name: 'INTRO' }));
+await t('ALLOW', 'integrante borra un riff', () => deleteDoc(riff('mem')));
+await t('DENY', 'alguien de fuera lee un riff', () => getDoc(riff('out')));
+await t('DENY', 'alguien de fuera escribe un riff', () => setDoc(riff('out', 'r9'), { inst: 'Bajo', name: 'pwn' }));
+await t('DENY', 'sin sesión no se lee un riff', () => getDoc(riff(null)));
 console.log(`\n${total - bad} de ${total} casos como se esperaba`);
 await env.cleanup(); process.exit(bad ? 1 : 0);
