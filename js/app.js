@@ -17,7 +17,7 @@ const LET = (i) => String.fromCharCode(65 + (i % 26));
 
 const S = {
   store: null, user: null, bands: [], bandId: null, songs: [], songId: null, secs: [], pres: [],
-  view: 'load', tab: 'General', parts: [], riffs: [], helper: { chord: '', picks: [], keys: new Set(), showScale: true, labels: 'nt', open: true, sound: (() => { try { return localStorage.getItem('cn-snd') !== '0'; } catch (e) { return true; } })() }, nums: false, sev: false, act: { s: null, b: null }, joinCode: null, joinInv: null,
+  view: 'load', tab: 'General', parts: [], riffs: [], helper: { chord: '', picks: [], keys: new Set(), showScale: true, labels: 'nt', open: true, sound: (() => { try { return localStorage.getItem('cn-snd') !== '0'; } catch (e) { return true; } })() }, nums: false, sev: false, pview: 'hoja', act: { s: null, b: null }, joinCode: null, joinInv: null,
 };
 const U = { bands: null, songs: null, secs: null, pres: null, parts: null, riffs: null };
 const pending = new Map();
@@ -91,6 +91,7 @@ function writeRiff(id, field, value, delay = 450) {
   const k = id + '|' + field, q = pendingRiffs.get(k);
   if (q) clearTimeout(q.timer);
   const run = () => { pendingRiffs.delete(k); S.store.updateRiff(S.bandId, S.songId, id, { [field]: value, updatedBy: S.user.name, updatedAt: Date.now() }).catch(failed); touchSong(); };
+  if (field === 'notes' || field === 'alts' || field === 'tuning') keyLater(); // los acordes del riff cuentan para el tono automático
   if (!delay) return run();
   pendingRiffs.set(k, { id, field, value, timer: setTimeout(run, delay) });
 }
@@ -105,11 +106,45 @@ function onRiffs(list) {
   if (open && !list.some((r) => r.id === open)) { closeRiffEditor(); toast('Alguien borró este riff'); }
   if (S.view === 'song') { paintRiffs(); paintChips(); }
 }
+// Los riffs de un instrumento con sus acordes (el riff y cada una de sus otras posiciones), para decir en cada compás de la
+// parte qué acordes lleva el riff que nombra. null si el instrumento no lleva riffs.
+function riffHints(inst = S.tab) {
+  const kind = kindOf(inst); if (kind !== 'guitarra' && kind !== 'bajo') return null;
+  const key = song()?.key || 'C', names = [], chords = [];
+  riffsOf(inst).forEach((r) => { const cells = RF.notesToCells(r.notes), sm = stringMidis(kind, r.tuning), add = (n, c) => { names.push(n); chords.push(H.chordList(H.riffChords(c, sm, key)).join(' ')); };
+    add(r.name, cells); (r.alts || []).forEach((a, k) => add(r.name + ' (' + (k + 2) + ')', RF.altCells(cells, a, r.tuning.length).cells)); });
+  return { names, chords };
+}
+const hintOf = (hints, text) => { const i = hints ? H.riffNamed(text, hints.names) : -1; return i < 0 ? '' : hints.chords[i]; };
+// Arriba de cada compás de la parte: el acorde del General; si el General no tiene, los acordes del riff que el compás nombra.
+function paintCg() {
+  if (S.view !== 'song' || !song()) return;
+  const hints = riffHints();
+  app.querySelectorAll('.pb .pn').forEach((el) => { const cg = el.parentNode.querySelector('.cg'); if (!cg) return;
+    const g = showChord(S.secs.find((x) => x.id === el.dataset.s)?.chords?.[el.dataset.b] ?? '', song().key), h = g ? '' : hintOf(hints, el.value), t = g || h || '·';
+    if (cg.textContent !== t) cg.textContent = t; cg.classList.toggle('rc', !!h); });
+  paintHarmony();
+}
+// Parte de guitarra o bajo: se ve la hoja o la lista de riffs, no las dos. Las dos están en la página; una va escondida.
+function setPview(v) {
+  S.pview = v === 'riffs' ? 'riffs' : 'hoja';
+  const rf = $('riffs'), secs = $('secs'); if (!rf || !secs) return;
+  rf.hidden = S.pview !== 'riffs'; secs.hidden = S.pview === 'riffs';
+  app.querySelectorAll('[data-pv]').forEach((b) => { const on = b.dataset.pv === S.pview; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+  if (S.pview === 'hoja') app.querySelectorAll('.pn').forEach(fitPn); // escondidas no pueden medir su alto
+}
+// Tono y escala de un riff: los que se eligieron para su segunda voz o, si no, los que salen de sus notas.
+function riffScale(r, sm) {
+  const g = r.harm && Object.hasOwn(RF.SCALES, r.harm.scale) ? r.harm : RF.guessKey((r.notes || []).map((q) => sm[q.s] + q.f)); if (!g || !Object.hasOwn(RF.SCALES, g.scale)) return null;
+  const min = g.scale === 'menor' || g.scale === 'dor' || g.scale === 'arm', k = T.KEYS.includes(g.root + (min ? 'm' : '')) ? g.root + (min ? 'm' : '') : 'C', t = T.parseKey(g.root).t;
+  return { root: g.root, name: RF.SCALES[g.scale][0], notes: RF.SCALES[g.scale][1].map((i) => T.nm(t + i, k)) };
+}
 function paintRiffs() {
+  paintCg();
   const box = $('riffs'), kind = riffKind(); if (!box || !kind) return;
   const fe = document.activeElement;
   if (fe && fe.tagName === 'INPUT' && box.contains(fe)) return; // no repintar mientras se escribe un nombre
-  const list = riffsOf(S.tab);
+  const list = riffsOf(S.tab), cnt = $('rfcount'); if (cnt) cnt.textContent = list.length ? ' (' + list.length + ')' : '';
   box.innerHTML = `<div class="rfhd"><h2>Riffs de ${esc(S.tab)}</h2><button type="button" id="rfnew">+ Nuevo riff</button></div>` + (list.length ? list.map((r) => {
     const cells = RF.notesToCells(r.notes), d = { tuning: r.tuning, bars: r.bars, div: showDiv(r.div, cells) }, sm = stringMidis(kind, r.tuning), h2 = r.harm ? RF.harmCells(cells, sm, r.harm) : null;
     const key = song()?.key || 'C', ch = H.riffChords(cells, sm, key);
@@ -118,7 +153,8 @@ function paintRiffs() {
       <button type="button" class="sm" data-rfa="edit">Editar</button><button type="button" class="sm" data-rfa="more" aria-expanded="${rfMore === r.id}" aria-label="Cambiar el nombre, duplicar, exportar o borrar ${esc(r.name)}">···</button></div>
       ${rfMore === r.id ? `<div class="rfmore"><input maxlength="40" value="${esc(r.name)}" aria-label="Nombre del riff" autocomplete="off"><button type="button" class="sm" data-rfa="rename">Guardar nombre</button><button type="button" class="sm" data-rfa="dup">Duplicar</button><button type="button" class="sm" data-rfa="mid">Bajar MIDI</button><button type="button" class="sm" data-rfa="xml">Bajar MusicXML</button><button type="button" class="sm ghost" data-rfa="del">Borrar</button></div>` : ''}
       <div class="tabs2">${riffTabHTML(d, cells, false, ch)}</div>
-      ${ch.length ? `<p class="rfch"><span>Acordes:</span>${H.chordList(ch).map((nm) => { const w = H.degWords(nm, key); return `<span><b>${esc(nm)}</b> <small>${esc(ch.find((x) => x.name === nm).notes.join(' '))}${w ? ' · ' + esc(w) : ''}</small></span>`; }).join('')}</p>` : ''}
+      <div class="rfinfo">${(() => { const g = riffScale(r, sm); return g ? `<p><span>Tono del riff:</span> <b>${esc(g.root)}</b> · escala ${esc(g.name)}: <b>${esc(g.notes.join(' '))}</b></p>` : ''; })()}
+      ${H.chordList(ch).map((nm) => { const w = H.degWords(nm, key), sc = H.chordScales(nm, key); return `<p><b>${esc(nm)}</b> <small>notas ${esc(ch.find((x) => x.name === nm).notes.join(' '))}${w ? ' · ' + esc(w) : ''}</small>${sc.length ? `<small class="sc">Escalas que le quedan: ${sc.map((z) => esc(z.name) + ' (' + esc(z.notes.join(' ')) + ')').join(' · ')}</small>` : ''}</p>`; }).join('')}</div>
       ${h2 ? `<p class="rfv2">Segunda voz: ${esc(RF.harmLabel(r.harm))}${h2.miss ? ' · ' + esc(h2.miss) + ' nota(s) fuera del brazo' : ''}</p><div class="tabs2">${riffTabHTML(d, h2.cells, true)}</div>` : ''}
       ${(r.alts || []).map((a, k) => { const ac = RF.altCells(cells, a, r.tuning.length); return `<p class="rfv2 rfalt"><b>Posición ${esc(k + 2)}</b> · ${esc(RF.altLabel(a))}${ac.miss ? ' · ' + esc(ac.miss) + ' nota(s) fuera del brazo' : ''} <button type="button" class="sm" data-rfa="alt" data-k="${esc(k)}">${rfPlay === r.id + '|a' + k ? '■ Parar' : '▶ Oír'}</button></p><div class="tabs2">${riffTabHTML(d, ac.cells, false, H.riffChords(ac.cells, sm, key))}</div>`; }).join('')}</div>`; }).join('')
     : '<p>Todavía no hay riffs. Un riff se escribe una vez y se nombra en los compases donde va.</p>');
@@ -230,8 +266,10 @@ function orphans(inst) {
 }
 const legacyPart = (inst) => {
   const L = legacy(); L.title = L.title + ' — ' + inst;
+  const hints = riffHints(inst);
   L.sections.forEach((ls, i) => { const x = S.secs[i], p = getPart(inst, x.id);
     ls.subs = (x.barIds || []).map((id) => p?.bars?.[id] || '');
+    if (hints) ls.hints = ls.subs.map((t) => hintOf(hints, t));
     const extra = (p?.notes || '').trim(); ls.notes = [ls.notes, extra && inst + ': ' + extra].filter(Boolean).join(' · ');
     ls.tab = p?.tab || ''; });
   const kind = kindOf(inst);
@@ -249,7 +287,7 @@ function onParts(list) {
   app.querySelectorAll('.pn').forEach((el) => { const v = getPart(S.tab, el.dataset.s)?.bars?.[el.dataset.b] ?? ''; if (el !== fe && el.value !== v) { el.value = v; fitPn(el); }
     const rv = !!getPart(S.tab, el.dataset.s)?.review?.[el.dataset.b]; el.parentNode.classList.toggle('rv', rv); });
   app.querySelectorAll('[data-pf]').forEach((el) => { const se = el.closest('.sec'); const v = getPart(S.tab, se.dataset.s)?.[el.dataset.pf] ?? ''; if (el !== fe && el.value !== v) el.value = v; });
-  paintPartSide();
+  paintCg(); paintPartSide();
 }
 
 // ---------- escritura con retraso ----------
@@ -446,7 +484,7 @@ function onSecs(list) {
   if (structural || !$('secs')) return renderSong(true);
   const fe = document.activeElement;
   app.querySelectorAll('.ch').forEach((el) => { if (el === fe) return; const s = S.secs.find((x) => x.id === el.dataset.s); const v = s?.chords?.[el.dataset.b] ?? ''; const show = S.nums ? T.toks(v).map((t) => T.showTok(t, song().key)).join(' ') : v; if (el.value !== show) el.value = show; });
-  app.querySelectorAll('.pb .pn').forEach((el) => { const s = S.secs.find((x) => x.id === el.dataset.s); const cg = el.parentNode.querySelector('.cg'); if (cg) cg.textContent = showChord(s?.chords?.[el.dataset.b] ?? '', song().key) || '·'; });
+  paintCg();
   app.querySelectorAll('.sec').forEach((se) => { const s = S.secs.find((x) => x.id === se.dataset.s); if (!s) return; se.querySelectorAll('[data-f]').forEach((el) => { if (el === fe || el.tagName === 'SELECT') return; const v = s[el.dataset.f] ?? ''; if (el.value !== v) el.value = v; }); });
   forma(); analyze();
 }
@@ -483,7 +521,7 @@ let keyT = 0;
 function autoKey(quiet) {
   keyT = 0;
   const s = song(); if (!s || !s.keyAuto) return;
-  const g = H.guessSongKey(hsecs(), s.key); if (!g || g === s.key) return;
+  const g = H.guessSongKey(asecs(), s.key); if (!g || g === s.key) return;
   writeSong('key', g, 0, false);
   if (quiet === true || S.view !== 'song') return;
   // Si el selector está abierto no se le cambian las opciones debajo del dedo: se repinta al soltarlo.
@@ -500,7 +538,8 @@ function sheetHTML(s) {
     : `<div class="hd"><input id="t" value="${esc(s.title)}" aria-label="Título" placeholder="Título"><input id="ver" value="${esc(s.version)}" aria-label="Versión" placeholder="v1">
     <div class="meta"><label>Tempo ♩ = <input id="tempo" inputmode="numeric" value="${esc(s.tempo)}"></label><label>Compás <input id="meter" value="${esc(s.meter)}"></label>
     <label>Tono <select id="key" data-sig="${esc(keySig(s))}">${keyOptsHTML(s)}</select></label><label>Feel <input id="feel" value="${esc(s.feel)}"></label></div></div>`;
-  return `${head}<div id="forma"></div>${part && riffKind() ? '<div class="box rf rflist" id="riffs"></div>' : ''}<div id="secs">${S.secs.map((x, i) => (part ? secPartHTML : secHTML)(s, x, i, i === S.secs.length - 1)).join('')}</div>
+  const rk = part && riffKind(), rv = rk && S.pview === 'riffs', pv = (v, txt) => `<button type="button" role="tab" data-pv="${v}" aria-selected="${rv === (v === 'riffs')}" class="${rv === (v === 'riffs') ? 'on' : ''}">${txt}</button>`;
+  return `${head}<div id="forma"></div>${rk ? `<div class="tabs ptabs" role="tablist" aria-label="Qué ver de la parte">${pv('hoja', 'Hoja')}${pv('riffs', 'Riffs<span id="rfcount"></span>')}</div><div class="box rf rflist" id="riffs"${rv ? '' : ' hidden'}></div>` : ''}<div id="secs"${rv ? ' hidden' : ''}>${S.secs.map((x, i) => (part ? secPartHTML : secHTML)(s, x, i, i === S.secs.length - 1)).join('')}</div>
     ${part ? '' : '<button class="add" type="button" data-a="addsec">+ Agregar sección</button>'}`;
 }
 function barClasses(x, k, j, segLen, isLast) {
@@ -582,6 +621,13 @@ function renderSide() {
 }
 // ---------- armonía: la canción en orden y la explicación del compás activo ----------
 const hsecs = () => S.secs.map((x) => ({ id: x.id, name: x.name, bars: (x.barIds || []).map((id) => ({ id, text: x.chords?.[id] ?? '' })) }));
+// Lo mismo para el análisis (tono, compás activo, armonía en orden): donde el General no tiene acorde cuentan los acordes del
+// riff que ahí nombra una parte de guitarra o de bajo; primero la de la pestaña abierta. Lo que se escribe en el chart sigue
+// saliendo de hsecs().
+function asecs() {
+  const insts = [S.tab, ...(band()?.instruments || [])].filter((x, i, a) => a.indexOf(x) === i), hs = insts.map((inst) => [inst, riffHints(inst)]).filter((z) => z[1] && z[1].names.length);
+  return hs.length ? H.withRiffChords(hsecs(), (sid, bid) => { for (const [inst, h] of hs) { const t = hintOf(h, getPart(inst, sid)?.bars?.[bid]); if (t) return t; } return ''; }) : hsecs();
+}
 // La función del acorde en palabras; para una dominante secundaria, con el acorde al que empuja.
 const fnWords = (sym, fn, key) => H.plainFn(fn, String(fn).startsWith('Dominante secundaria') ? H.nextChords({ key, active: sym, next: null, chart: [], sev: false })[0]?.sym : '');
 function markActive() {
@@ -592,30 +638,35 @@ function markActive() {
 }
 function paintHarmony() {
   const box = $('hact'); if (!box) return;
-  const key = song()?.key || 'C', secs = hsecs(), part = S.tab !== 'General', list = $('hlist');
+  const key = song()?.key || 'C', secs = hsecs(), an = asecs(), part = S.tab !== 'General', list = $('hlist');
+  const fromRiff = new Set(an.flatMap((x) => x.bars.filter((b) => b.riff).map((b) => x.id + '|' + b.id)));
   if (list) {
-    const h = H.songHarmony(secs, key);
+    const h = H.songHarmony(an, key);
     // La lista solo se vuelve a armar si cambió; elegir otro compás nada más mueve la marca (así no se pierde el foco ni el lugar).
-    const html = h.length ? h.map((x, i) => `<h3>${LET(i)} · ${esc(x.name || '—')}</h3>` + (x.bars.length ? x.bars.map((b) => `<button type="button" class="hbar" data-hb="${esc(x.id)}|${esc(b.id)}"><span class="hn">${esc(b.n)}</span><span>${b.items.length
+    const html = h.length ? h.map((x, i) => `<h3>${LET(i)} · ${esc(x.name || '—')}</h3>` + (x.bars.length ? x.bars.map((b) => `<button type="button" class="hbar" data-hb="${esc(x.id)}|${esc(b.id)}"><span class="hn">${esc(b.n)}</span><span>${fromRiff.has(x.id + '|' + b.id) ? '<small class="hrf">riff</small> ' : ''}${b.items.length
       ? b.items.map((it) => `<span class="hi1"><b>${esc(it.sym)}</b>${it.rom ? ' <small>' + esc(it.rom) + '</small>' : ''} <i>${esc(fnWords(it.sym, it.fn, key))}</i></span>`).join('') : '<i>vacío</i>'}</span></button>`).join('') : '<p>Sin compases.</p>')).join('') : '<p>Aún no hay secciones.</p>';
     if (list.hHtml !== html) { list.innerHTML = html; list.hHtml = html; }
     const cur = S.act.s + '|' + S.act.b;
     list.querySelectorAll('.hbar').forEach((b) => { const on = b.dataset.hb === cur; b.classList.toggle('on', on); if (on && list.scrollHeight > list.clientHeight) { const t = b.offsetTop - list.offsetTop; if (t < list.scrollTop || t + b.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = t - 8; } });
   }
   markActive();
-  const a = H.activeOf(secs, S.act.s, S.act.b), c = a.sym && T.chord(a.sym), ct = a.sym && chordTones(a.sym);
+  const a = H.activeOf(an, S.act.s, S.act.b), c = a.sym && T.chord(a.sym), ct = a.sym && chordTones(a.sym), isRiff = fromRiff.has(S.act.s + '|' + S.act.b);
   // En pantallas angostas esta caja se pega abajo de la pantalla (ver app.css): sin acorde se esconde, y "Ver más" la abre entera.
   box.classList.toggle('none', !c || !ct); box.classList.toggle('open', !!S.hdock);
   if (!c || !ct) {
     const picked = S.secs.some((x) => x.id === S.act.s && (x.barIds || []).includes(S.act.b)), txt = String(a.text || '').trim();
-    box.innerHTML = '<h2>Compás activo</h2><p>' + (!picked ? 'Toca un compás para ver su armonía.' : !txt ? 'Este compás está vacío: escribe un acorde para ver su armonía.'
+    box.innerHTML = '<h2>Compás activo</h2><p>' + (!picked ? 'Toca un compás para ver su armonía.' : !txt ? (part ? 'Este compás no tiene acorde en el General ni nombra un riff con acordes.' : 'Este compás está vacío: escribe un acorde para ver su armonía.')
       : /^N\.?C\.?$/i.test(txt) ? 'Este compás va sin acorde (N.C.).' : 'No reconozco un acorde en este compás.') + '</p>'; return; }
   const si = S.secs.findIndex((x) => x.id === S.act.s), bn = (S.secs[si]?.barIds || []).indexOf(S.act.b) + 1;
-  let h = `<button type="button" class="sm hdk" data-hdock="1" aria-expanded="${S.hdock ? 'true' : 'false'}">${S.hdock ? 'Cerrar' : 'Ver más'}</button><h2>Compás activo</h2><p class="hwh">${LET(si)} · compás ${esc(bn)}: <b>${esc(a.sym)}</b></p>
+  let h = `<button type="button" class="sm hdk" data-hdock="1" aria-expanded="${S.hdock ? 'true' : 'false'}">${S.hdock ? 'Cerrar' : 'Ver más'}</button><h2>Compás activo</h2><p class="hwh">${LET(si)} · compás ${esc(bn)}: <b>${esc(a.sym)}</b>${isRiff ? ' <small>del riff: ' + esc(a.text) + '</small>' : ''}</p>
     <p class="hfn">${esc(H.degWords(a.sym, key))} <small>${esc(T.roman(c, key))}</small> · ${esc(fnWords(a.sym, T.judge(c, key), key))}</p>
     <p class="hnt"><button type="button" class="sm" data-hplay="${esc(a.sym)}">▶ Oír</button> ${ct.pcs.map((pc, i) => `${esc(T.nm(pc, key))} <small>${esc(ct.labels[i])}</small>`).join(' · ')}</p>
     ${H.chordScales(a.sym, key).map((z) => `<p class="hsc"><b>${esc(z.name)}:</b> ${esc(z.notes.join(' '))}</p>`).join('')}`;
-  if (!part) {
+  if (part) {
+    // En una parte no se escribe en el chart: se ve qué puede seguir y se oye, sin botón de poner.
+    const nx = H.nextChords({ key, active: a.sym, next: a.next, chart: a.chart, sev: S.sev });
+    h += `<h3>Puede seguir</h3>${nx.length ? '<ul class="hsug">' + nx.map((r) => `<li><button type="button" class="sm" data-hplay="${esc(a.sym + '|' + r.sym)}" aria-label="Oír ${esc(a.sym)} y luego ${esc(r.sym)}">▶</button><span><b>${esc(r.sym)}</b>${r.rom ? ' <small>' + esc(r.rom) + '</small>' : ''}<i>${esc(H.plainWhy(r.why))}</i></span></li>`).join('') + '</ul>' : '<p>Sin sugerencias para este acorde.</p>'}`;
+  } else {
     const row = (r) => `<li><button type="button" class="sm" data-hplay="${esc(a.sym + '|' + r.sym)}" aria-label="Oír ${esc(a.sym)} y luego ${esc(r.sym)}">▶</button><span><b>${esc(r.sym)}</b>${r.rom ? ' <small>' + esc(r.rom) + '</small>' : ''}<i>${esc(H.plainWhy(r.why))}</i></span>${putBtn(secs, r)}</li>`;
     const nx = H.nextChords({ key, active: a.sym, next: a.next, chart: a.chart, sev: S.sev }), bs = H.bassMoves({ key, active: a.sym, next: a.next });
     h += `<h3>Puede seguir</h3>${nx.length ? '<ul class="hsug">' + nx.map(row).join('') + '</ul>' : '<p>Sin sugerencias para este acorde.</p>'}
@@ -776,7 +827,7 @@ function insertPartText(txt) {
   const id = (x.barIds || []).includes(S.act.b) ? S.act.b : x.barIds[0]; if (!id) return;
   const v = (getPart(S.tab, x.id)?.bars?.[id] || '').trim(), nv = v ? v + ' ' + txt : txt;
   writePart(x.id, 'bars.' + id, nv, 0);
-  const el = app.querySelector(`.pn[data-s="${x.id}"][data-b="${id}"]`); if (el) { el.value = nv; fitPn(el); el.focus(); }
+  const el = app.querySelector(`.pn[data-s="${x.id}"][data-b="${id}"]`); if (el) { el.value = nv; fitPn(el); el.focus(); paintCg(); keyLater(); }
 }
 const secById = (id) => S.secs.find((x) => x.id === id);
 function insertChord(sym) {
@@ -837,7 +888,8 @@ function bindSong() {
   const s = song(), part = S.tab !== 'General';
   $('undo').onclick = undo; $('tdn').onclick = () => transpose(-1); $('tup').onclick = () => transpose(1);
   $('nums').onclick = () => { S.nums = !S.nums; setNums(S.nums); renderSong(false); toast(S.nums ? 'Vista de números' : 'Vista de acordes'); };
-  app.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { closeRiffEditor(); stopRiff(); flushAll(); S.tab = b.dataset.tab; S.act = { s: null, b: null }; renderSong(false); }));
+  app.querySelectorAll('[data-pv]').forEach((b) => (b.onclick = () => setPview(b.dataset.pv)));
+  app.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { closeRiffEditor(); stopRiff(); flushAll(); S.tab = b.dataset.tab; S.pview = 'hoja'; S.act = { s: null, b: null }; renderSong(false); }));
   const chart = () => (part ? legacyPart(S.tab) : legacy());
   $('copy').onclick = () => { const txt = toText(chart()); const show = () => { $('ovh').textContent = 'Copia el texto del chart'; $('ovt').value = txt; $('ovt').readOnly = true; $('ovgo').hidden = true; $('ov').hidden = false; $('ovt').select(); }; try { navigator.clipboard.writeText(txt).then(() => toast('Texto copiado'), show); } catch (e) { show(); } };
   $('pdf').onclick = () => { if (!window.jspdf) return toast('No cargó el generador de PDF; revisa tu conexión'); try { const c = chart(), blob = makePdf(c); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = (c.title || 'chart').replace(/[\\/:*?"<>|]+/g, '').trim() + '.pdf'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); } catch (e) { console.warn(e); toast('No se pudo armar el PDF'); } };
@@ -846,7 +898,7 @@ function bindSong() {
   const sheet = $('sheet');
   sheet.addEventListener('input', (e) => {
     const t = e.target, se = t.closest('.sec');
-    if (t.classList.contains('pn')) { fitPn(t); writePart(t.dataset.s, 'bars.' + t.dataset.b, t.value); return; }
+    if (t.classList.contains('pn')) { fitPn(t); writePart(t.dataset.s, 'bars.' + t.dataset.b, t.value); paintCg(); keyLater(); return; }
     if (t.dataset.pf && se) { writePart(se.dataset.s, t.dataset.pf, t.value); if (t.tagName === 'TEXTAREA') t.rows = Math.max(2, Math.min(8, t.value.split('\n').length + 1)); return; }
     if (t.classList.contains('ch')) { if (S.nums) return; writeSec(t.dataset.s, 'chords.' + t.dataset.b, t.value); anLater(); return; }
     if (se && t.dataset.f) { if (t.dataset.f === 'repeat') { const x = secById(se.dataset.s); x.repeat = +t.value; S.store.updateSection(S.bandId, S.songId, x.id, { repeat: x.repeat }).catch(failed); renderSong(false); return; }
@@ -891,7 +943,7 @@ function bindSong() {
       S.store.updatePart(S.bandId, S.songId, pid, patch).catch(failed); paintPartSide(); return; }
     if (b.dataset.prog) return insertProg(+b.dataset.prog);
     if (b.dataset.drum) { const x = secById(S.act.s) || S.secs[0]; if (!x) return; const nv = (x.notes ? x.notes.trim().replace(/[.,]$/, '') + '. ' : '') + b.dataset.drum; writeSec(x.id, 'notes', nv, 0); const el = app.querySelector(`.sec[data-s="${x.id}"] [data-f=notes]`); if (el) { el.value = nv; el.focus(); } return; }
-    if (b.dataset.go) { const [sid, bid] = b.dataset.go.split('|'); const el = bid ? app.querySelector(`.${part ? 'pn' : 'ch'}[data-s="${sid}"][data-b="${bid}"]`) : app.querySelector(`.sec[data-s="${sid}"] .nm`); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } } });
+    if (b.dataset.go) { if (part && S.pview !== 'hoja') setPview('hoja'); const [sid, bid] = b.dataset.go.split('|'); const el = bid ? app.querySelector(`.${part ? 'pn' : 'ch'}[data-s="${sid}"][data-b="${bid}"]`) : app.querySelector(`.sec[data-s="${sid}"] .nm`); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } } });
   $('side').addEventListener('change', (e) => { if (e.target.id === 'sev') { S.sev = e.target.checked; renderSide(); analyze(); } });
 }
 

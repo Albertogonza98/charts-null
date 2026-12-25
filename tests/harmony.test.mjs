@@ -63,6 +63,7 @@ t('escalas del acorde', () => {
   assert.deepEqual(sc('Dm7', 'C'), ['D dórica: D E F G A B C']);
   assert.deepEqual(sc('Bm7b5', 'C'), ['B locria: B C D E F G A']);
   assert.deepEqual(sc('E7', 'Am'), ['E frigia dominante: E F G# A B C D']);
+  assert.deepEqual(sc('E9', 'Am'), ['E mixolidia: E F# G# A B C# D']); // la novena (Fa#) no cabe en la frigia dominante
   assert.deepEqual(sc('G7b9', 'C'), ['G frigia dominante: G Ab B C D Eb F']);
   assert.deepEqual(sc('Bb', 'C'), ['Bb lidia: Bb C D E F G A']);
   assert.deepEqual(sc('Cm7', 'C'), ['C dórica: C D Eb F G A Bb']);
@@ -402,6 +403,50 @@ t('riff: cada acorde dice sus notas, de la grave a la aguda y sin repetir', () =
 t('riff: la lista de acordes distintos, en orden', () => {
   const cells = { ...E7s9(0), ...E9(8), ...E7s9(16), ...E9(24) };
   assert.deepEqual(H.chordList(H.riffChords(cells, DROP, 'E')), ['E7#9', 'E9']);
+});
+
+// ---------- el riff que nombra un compás de la parte ----------
+t('compás: el texto nombra un riff aunque traiga algo más o cambie de mayúsculas', () => {
+  const names = ['RIFF A', 'RIFF A (2)', 'RIFF B'];
+  assert.equal(H.riffNamed('RIFF A', names), 0);
+  assert.equal(H.riffNamed('  riff  a ', names), 0);
+  assert.equal(H.riffNamed('RIFF B ARPEGIO', names), 2);
+  assert.equal(H.riffNamed('RIFF A (2)', names), 1);       // gana el nombre más largo
+  assert.equal(H.riffNamed('RIFF A (2) palm mute', names), 1);
+  assert.equal(H.riffNamed('RIFF A, fuerte', names), 0);
+});
+t('compás: no nombra un riff si solo se parece o no dice nada', () => {
+  const names = ['RIFF A', 'RIFF B'];
+  assert.equal(H.riffNamed('RIFF AB', names), -1);         // no se parte una palabra
+  assert.equal(H.riffNamed('RIFF A2', names), -1);
+  assert.equal(H.riffNamed('SOLO', names), -1);
+  assert.equal(H.riffNamed('entra RIFF A', names), -1);    // el nombre va al principio
+  assert.equal(H.riffNamed('', names), -1);
+  assert.equal(H.riffNamed(null, names), -1);
+  assert.equal(H.riffNamed('RIFF A', []), -1);
+  assert.equal(H.riffNamed('RIFF A', ['', '  ']), -1);     // un riff sin nombre no coincide con todo
+});
+
+// ---------- el análisis con los acordes de los riffs ----------
+const RS = () => [{ id: 'x1', name: 'Intro', bars: [{ id: 'a1', text: '' }, { id: 'a2', text: '  ' }, { id: 'a3', text: 'Am' }, { id: 'a4', text: '' }] }];
+const fill = (sec, bar) => ({ 'x1|a1': 'E7#9 E9', 'x1|a2': 'G/D F/C', 'x1|a3': 'D' }[sec + '|' + bar] || '');
+t('riffs en el análisis: un compás sin acorde toma los del riff, y uno con acorde se queda', () => {
+  const src = RS(), out = H.withRiffChords(src, fill);
+  assert.deepEqual(out[0].bars.map((b) => [b.id, b.text, !!b.riff]), [['a1', 'E7#9 E9', true], ['a2', 'G/D F/C', true], ['a3', 'Am', false], ['a4', '', false]]);
+  assert.equal(src[0].bars[0].text, '');   // no toca lo que recibe
+});
+t('riffs en el análisis: el compás activo, lo que sigue y el tono salen de esos acordes', () => {
+  const out = H.withRiffChords(RS(), fill), a = H.activeOf(out, 'x1', 'a1');
+  assert.equal(a.sym, 'E9'); assert.equal(a.next, 'G/D');
+  assert.deepEqual(a.chart, ['E7#9', 'E9', 'G/D', 'F/C', 'Am']);
+  assert.equal(H.guessSongKey(out, 'C'), 'Am');
+  const solo = [{ id: 'x1', name: 'Intro', bars: [{ id: 'a1', text: '' }, { id: 'a2', text: '' }] }];
+  assert.equal(H.guessSongKey(solo, 'C'), null);                       // un chart sin acordes no dice el tono
+  assert.equal(H.guessSongKey(H.withRiffChords(solo, fill), 'C'), 'Am'); // con los riffs sí
+});
+t('riffs en el análisis: sin secciones o sin quien llene no truena', () => {
+  assert.deepEqual(H.withRiffChords(null, fill), []);
+  assert.deepEqual(H.withRiffChords([{ id: 'x', name: 'A' }], fill), [{ id: 'x', name: 'A', bars: [] }]);
 });
 
 console.log(n + ' pruebas de armonía pasaron');

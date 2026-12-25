@@ -47,10 +47,10 @@ export function chordScales(sym, key) {
   if (/#9/.test(c.q)) return mk('mixolidia', 'pentatónica menor');
   if (/b9|b13/.test(c.q)) return mk('frigia dominante');
   if (dom && !p.min && (iv === 0 || iv === 5)) return mk('mixolidia', 'pentatónica menor'); // blues: I7 y IV7
-  if (p.min && tr === 'maj' && iv === 7) return mk('frigia dominante'); // el V mayor del tono menor
-  const mode = MODE[p.min ? 'min' : 'maj'][iv];
   // La escala del tono solo sirve si todas las notas del acorde caben en ella (Gmaj7 en Do trae Fa#: no es mixolidia).
   const fits = (name) => ct.ivs.every((x) => SC[name].includes(((x % 12) + 12) % 12));
+  if (p.min && tr === 'maj' && iv === 7) return mk(fits('frigia dominante') || !fits('mixolidia') ? 'frigia dominante' : 'mixolidia'); // el V mayor del tono menor; con novena natural (E9), mixolidia
+  const mode = MODE[p.min ? 'min' : 'maj'][iv];
   if (mode && diatonic(p, iv, tr) && !(dom && mode !== 'mixolidia')) {
     if (fits(mode)) return mk(mode);
     // Si no cabe, la escala donde sí cabe el acorde y que comparte más notas con el tono.
@@ -271,3 +271,16 @@ export function riffChords(cells, sm, key) {
 }
 // Los acordes distintos de un riff, en el orden en que aparecen.
 export const chordList = (chords) => [...new Set((chords || []).map((c) => c.name))];
+// El riff que nombra el texto de un compás de una parte ("RIFF A", "riff a (2) palm mute"): el índice del nombre más largo con
+// que empieza el texto, sin partir una palabra. -1 si ninguno.
+export function riffNamed(text, names) {
+  const norm = (v) => String(v ?? '').trim().replace(/\s+/g, ' ').toUpperCase(), t = norm(text);
+  let best = -1, len = 0;
+  (names || []).forEach((raw, i) => { const n = norm(raw); if (!n || n.length <= len || !t.startsWith(n)) return; const c = t[n.length]; if (c !== undefined && /[\p{L}\p{N}]/u.test(c)) return; best = i; len = n.length; });
+  return best;
+}
+// Para el análisis: un compás sin acorde en el General toma el texto que da fill(secId, barId) (los acordes del riff que ahí
+// nombra una parte) y queda marcado con riff. Regresa secciones nuevas; las que recibe no se tocan.
+export function withRiffChords(secs, fill) {
+  return (secs || []).map((x) => ({ ...x, bars: (x.bars || []).map((b) => { if (String(b.text ?? '').trim()) return b; const t = fill(x.id, b.id); return t ? { ...b, text: t, riff: true } : b; }) }));
+}

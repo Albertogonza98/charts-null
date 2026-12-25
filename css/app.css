@@ -154,6 +154,7 @@ body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador
 .gn{margin:0 0 6px;font-size:14px;color:var(--mut)}
 .bar.pb{flex-direction:column;min-height:66px}
 .cg{font:700 13px Kalam,cursive;color:var(--mut);padding:14px 10px 0 14px;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cg.rc{color:var(--ink);font-size:15px}
 .pn{flex:1;width:100%;border:0;background:none;font:700 15px Archivo,sans-serif;color:var(--red);padding:4px 8px 6px 14px;min-height:30px}
 .bar.rv{outline:2px dashed #e08a00;outline-offset:-3px}
 .okb{display:none}
@@ -257,9 +258,15 @@ body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador
 .rfitem .rfv2{color:var(--mut);font-size:13.5px;margin:10px 0 4px}
 .rfitem .rfalt{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
 .rfitem .rfalt b{color:var(--ink)}
-.rfitem .rfch{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 2px;font-size:14px;color:var(--mut)}
-.rfitem .rfch b{color:var(--ink)}
-.rfitem .rfch small{font-size:12.5px}
+.rfitem .rfinfo{margin:8px 0 2px;font-size:14px;color:var(--mut)}
+.rfitem .rfinfo p{margin:0 0 6px}
+.rfitem .rfinfo b{color:var(--ink)}
+.rfitem .rfinfo small{font-size:12.5px}
+.rfitem .rfinfo small.sc{display:block;margin-top:1px}
+#riffs[hidden],#secs[hidden]{display:none}
+.ptabs{margin:10px 0 12px}
+.ptabs button{min-height:40px}
+.hrf{color:var(--red);font-weight:700}
 .rf .tabs2{display:flex;flex-wrap:wrap;gap:14px 0}
 .rf .tb{flex:1 1 380px;min-width:0;overflow-x:auto}
 .rf .tg{display:grid;align-items:stretch;border-right:2px solid var(--line)}

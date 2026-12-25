@@ -71,9 +71,10 @@ function makePdf(c){
           d.setFont('helvetica','bold');if(k===s.bars.length-1&&j===seg.length-1){d.setFontSize(11);d.text('x'+R.rep,xe+5,top+rh/2+4)}else{d.setFontSize(9);d.text('x'+R.rep,xe+4,top+9)}}
         const e=toks(b).map(tok).find(z=>z.k==='end');
         if(e){d.setLineWidth(.8);d.line(x+3,top+2,x+cw*.6,top+2);d.line(x+3,top+2,x+3,top+8);d.setFont('helvetica','bold');d.setFontSize(8);d.text(e.n+'.',x+6,top+10)}
-        let fs=15;const t=lat(barShow(c,b));d.setFont('helvetica','bold');d.setFontSize(fs);while(d.getTextWidth(t)>cw-18&&fs>8){fs--;d.setFontSize(fs)}
+        // Sin acorde en el General, van (en gris) los acordes del riff que el compás nombra.
+        let fs=15;const own=barShow(c,b),hint=!own&&s.hints&&s.hints[k]?s.hints[k]:'',t=lat(own||hint);if(hint){fs=12;d.setTextColor(95,95,95)}d.setFont('helvetica','bold');d.setFontSize(fs);while(d.getTextWidth(t)>cw-18&&fs>8){fs--;d.setFontSize(fs)}
         const tx=x+(startRep?14:8),sub=s.subs&&s.subs[r*4+j];
-        d.text(t,tx,hasSubs?top+19:top+rh-11);
+        d.text(t,tx,hasSubs?top+19:top+rh-11);if(hint)d.setTextColor(20,20,20);
         if(sub){let fz=9.5;const st=lat(sub);d.setFont('helvetica','bolditalic');d.setFontSize(fz);while(d.getTextWidth(st)>cw-14&&fz>6){fz-=.5;d.setFontSize(fz)}d.setTextColor(170,30,20);d.text(st,tx,top+rh-8);d.setTextColor(20,20,20)}
       });
       const xr=M+seg.length*cw,kl=r*4+seg.length-1;
