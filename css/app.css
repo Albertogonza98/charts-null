@@ -228,6 +228,17 @@ body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador
 .hsug li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;font-size:14.5px}
 .hsug i,.hbar i{display:block;font-style:normal;color:var(--mut);font-size:13px}
 .hsug button[disabled]{opacity:.45;cursor:not-allowed}
+.hbox .hdk{display:none}
+/* En pantallas angostas el panel lateral queda al fondo de la página, lejos del compás que se edita: la explicación del
+   compás activo se pega abajo de la pantalla, resumida; "Ver más" la abre entera. */
+@media(max-width:900px){
+  #hact{position:fixed;left:0;right:0;bottom:0;z-index:6;margin:0;border-radius:12px 12px 0 0;max-height:62vh;overflow-y:auto;overscroll-behavior:contain;
+    box-shadow:0 -6px 20px rgba(0,0,0,.3);padding-bottom:max(12px,env(safe-area-inset-bottom,0px))}
+  #hact.none{display:none}
+  #hact .hdk{display:inline-flex;float:right;margin:0 0 4px 10px;min-height:36px}
+  #hact:not(.open)>:not(.hwh):not(.hfn):not(.hdk){display:none}
+  .page:has(#hact){padding-bottom:200px}
+}
 .hleg{font-size:13px!important}
 .hlist{max-height:340px;overflow-y:auto;display:grid;gap:4px;padding-right:2px}
 .hlist h3{margin:8px 0 2px}

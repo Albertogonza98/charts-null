@@ -545,9 +545,11 @@ function paintHarmony() {
   }
   markActive();
   const a = H.activeOf(secs, S.act.s, S.act.b), c = a.sym && T.chord(a.sym), ct = a.sym && chordTones(a.sym);
+  // En pantallas angostas esta caja se pega abajo de la pantalla (ver app.css): sin acorde se esconde, y "Ver más" la abre entera.
+  box.classList.toggle('none', !c || !ct); box.classList.toggle('open', !!S.hdock);
   if (!c || !ct) { box.innerHTML = '<h2>Compás activo</h2><p>Toca un compás para ver su armonía.</p>'; return; }
   const si = S.secs.findIndex((x) => x.id === S.act.s), bn = (S.secs[si]?.barIds || []).indexOf(S.act.b) + 1;
-  let h = `<h2>Compás activo</h2><p class="hwh">${LET(si)} · compás ${esc(bn)}: <b>${esc(a.sym)}</b></p>
+  let h = `<button type="button" class="sm hdk" data-hdock="1" aria-expanded="${S.hdock ? 'true' : 'false'}">${S.hdock ? 'Cerrar' : 'Ver más'}</button><h2>Compás activo</h2><p class="hwh">${LET(si)} · compás ${esc(bn)}: <b>${esc(a.sym)}</b></p>
     <p class="hfn">${esc(H.degWords(a.sym, key))} <small>${esc(T.roman(c, key))}</small> · ${esc(fnWords(a.sym, T.judge(c, key), key))}</p>
     <p class="hnt"><button type="button" class="sm" data-hplay="${esc(a.sym)}">▶ Oír</button> ${ct.pcs.map((pc, i) => `${esc(T.nm(pc, key))} <small>${esc(ct.labels[i])}</small>`).join(' · ')}</p>
     ${H.chordScales(a.sym, key).map((z) => `<p class="hsc"><b>${esc(z.name)}:</b> ${esc(z.notes.join(' '))}</p>`).join('')}`;
@@ -812,6 +814,7 @@ function bindSong() {
     const se = b.closest('.sec'); if (se && a) { S.act.s = se.dataset.s; secOp(a, se.dataset.s, b); } });
   $('side').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.hb) { const [sid, bid] = b.dataset.hb.split('|'); S.act = { s: sid, b: bid }; return paintHarmony(); } // elegir el compás sin enfocar ni mover la página
+    if (b.dataset.hdock) { S.hdock = !S.hdock; return paintHarmony(); }
     if (b.dataset.hplay) return hearChange(b.dataset.hplay);
     if (b.dataset.hput) return putSuggested(b.dataset.hput);
     if (b.dataset.ins) return insertChord(b.dataset.ins);
