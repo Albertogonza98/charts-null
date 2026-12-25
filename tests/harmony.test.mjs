@@ -199,4 +199,21 @@ t('las razones dichas en palabras', () => {
   assert.equal(H.plainWhy('vuelve a la tónica'), 'vuelve a casa'); assert.equal(H.plainWhy('bajo en la tercera'), 'bajo en la tercera');
 });
 
+t('dónde se pone un acorde sugerido', () => {
+  const secs = [{ id: 'A', name: '', bars: [{ id: 'a1', text: 'C' }, { id: 'a2', text: '' }, { id: 'a3', text: 'Am' }, { id: 'a4', text: '%' }, { id: 'a5', text: ' % ' }] }, { id: 'B', name: '', bars: [{ id: 'b1', text: '' }] }];
+  const pp = (bar, put, sym) => H.putPlan(secs, 'A', bar, put, sym);
+  assert.deepEqual(pp('a1', 'next', 'F'), { bar: 'a2', value: 'F' });                       // compás siguiente vacío
+  assert.deepEqual(pp('a2', 'next', 'F'), { why: 'El compás siguiente ya tiene acordes' });
+  assert.deepEqual(pp('a3', 'next', 'F'), { bar: 'a4', value: 'F' });                       // un % se puede pisar
+  assert.deepEqual(pp('a4', 'next', 'F'), { bar: 'a5', value: 'F' });
+  assert.deepEqual(pp('a5', 'next', 'F'), { why: 'No hay compás siguiente en esta sección' }); // no cruza a la sección B
+  assert.deepEqual(pp('a1', 'replace', 'C/E'), { bar: 'a1', value: 'C/E' });
+  assert.deepEqual(pp('a1', 'append', 'G/B'), { bar: 'a1', value: 'C G/B' });
+  assert.deepEqual(pp('a4', 'replace', 'Am/C'), { bar: 'a4', value: 'Am/C' });              // el % deja de ser %
+  assert.deepEqual(pp('zz', 'next', 'F'), { why: 'Ese compás ya no existe' });
+  assert.deepEqual(H.putPlan(secs, 'Z', 'a1', 'replace', 'C'), { why: 'Ese compás ya no existe' });
+  assert.deepEqual(pp('a1', 'otra', 'F'), { why: 'Ese compás ya no existe' });
+  assert.deepEqual(pp('a1', 'next', '<b>'), { why: 'Ese compás ya no existe' });            // solo se ponen acordes
+});
+
 console.log(n + ' pruebas de armonía pasaron');

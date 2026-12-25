@@ -89,6 +89,17 @@ export function putChord(text, sym, mode) {
   if (i < 0) ts.push(sym); else if (mode === 'replace') ts[i] = sym; else ts.splice(i + 1, 0, sym);
   return ts.join(' ');
 }
+// Dónde y cómo queda un acorde sugerido: {bar, value} con el compás y su texto nuevo, o {why} si no se puede.
+// 'next' va al compás siguiente de la misma sección, solo si está vacío o es %; 'replace' y 'append' cambian el compás activo.
+export function putPlan(secs, secId, barId, put, sym) {
+  const gone = { why: 'Ese compás ya no existe' }, x = (secs || []).find((z) => z.id === secId), i = x ? (x.bars || []).findIndex((b) => b.id === barId) : -1;
+  if (i < 0 || !chord(String(sym || ''))) return gone;
+  if (put === 'next') { const nb = x.bars[i + 1];
+    if (!nb) return { why: 'No hay compás siguiente en esta sección' };
+    return !String(nb.text || '').trim() || onlyRep(nb.text) ? { bar: nb.id, value: sym } : { why: 'El compás siguiente ya tiene acordes' }; }
+  if (put !== 'replace' && put !== 'append') return gone;
+  return { bar: barId, value: putChord(activeOf(secs, secId, barId).text, sym, put) };
+}
 
 // ---------- en palabras ----------
 const WMAJ = ['1', '2 bajado', '2', '3 bajado', '3', '4', '4 subido', '5', '6 bajado', '6', '7 bajado', '7'];

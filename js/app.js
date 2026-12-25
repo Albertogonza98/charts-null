@@ -442,12 +442,26 @@ function paintHarmony() {
     <p class="hnt"><button type="button" class="sm" data-hplay="${esc(a.sym)}">▶ Oír</button> ${ct.pcs.map((pc, i) => `${esc(T.nm(pc, key))} <small>${esc(ct.labels[i])}</small>`).join(' · ')}</p>
     ${H.chordScales(a.sym, key).map((z) => `<p class="hsc"><b>${esc(z.name)}:</b> ${esc(z.notes.join(' '))}</p>`).join('')}`;
   if (!part) {
-    const row = (r) => `<li><button type="button" class="sm" data-hplay="${esc(a.sym + '|' + r.sym)}" aria-label="Oír ${esc(a.sym)} y luego ${esc(r.sym)}">▶</button><span><b>${esc(r.sym)}</b>${r.rom ? ' <small>' + esc(r.rom) + '</small>' : ''}<i>${esc(H.plainWhy(r.why))}</i></span><button type="button" class="sm" data-hput="${esc(r.put + '|' + r.sym)}" disabled>Poner</button></li>`;
+    const row = (r) => `<li><button type="button" class="sm" data-hplay="${esc(a.sym + '|' + r.sym)}" aria-label="Oír ${esc(a.sym)} y luego ${esc(r.sym)}">▶</button><span><b>${esc(r.sym)}</b>${r.rom ? ' <small>' + esc(r.rom) + '</small>' : ''}<i>${esc(H.plainWhy(r.why))}</i></span>${putBtn(secs, r)}</li>`;
     const nx = H.nextChords({ key, active: a.sym, next: a.next, chart: a.chart, sev: S.sev }), bs = H.bassMoves({ key, active: a.sym, next: a.next });
     h += `<h3>Puede seguir</h3>${nx.length ? '<ul class="hsug">' + nx.map(row).join('') + '</ul>' : '<p>Sin sugerencias para este acorde.</p>'}
       <h3>Bajos</h3>${bs.length ? '<ul class="hsug">' + bs.map(row).join('') + '</ul>' : '<p>Este acorde ya tiene su bajo escrito, o no tiene inversiones.</p>'}`;
   }
   box.innerHTML = h;
+}
+// Botón "Poner" de una sugerencia: apagado, con su razón, cuando no hay dónde ponerla.
+function putBtn(secs, r) {
+  const p = H.putPlan(secs, S.act.s, S.act.b, r.put, r.sym);
+  return `<button type="button" class="sm" data-hput="${esc(r.put + '|' + r.sym)}"${p.why ? ' disabled title="' + esc(p.why) + '"' : ''}>Poner</button>`;
+}
+// Escribe en el chart el acorde sugerido, por el mismo camino que una edición a mano (deshacer, cola de escritura, "revisar").
+function putSuggested(v) {
+  if (S.tab !== 'General') return;
+  if (S.nums) return toast('Quita la vista de números para editar');
+  const i = v.indexOf('|'), p = H.putPlan(hsecs(), S.act.s, S.act.b, v.slice(0, i), v.slice(i + 1)); if (p.why) return;
+  writeSec(S.act.s, 'chords.' + p.bar, p.value, 0);
+  const el = [...app.querySelectorAll('.ch')].find((z) => z.dataset.s === S.act.s && z.dataset.b === p.bar); if (el) el.value = p.value;
+  analyze();
 }
 // Oír un acorde, o un cambio: el acorde activo y luego el sugerido.
 let hearT = 0;
@@ -684,6 +698,7 @@ function bindSong() {
   $('side').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.hb) { const [sid, bid] = b.dataset.hb.split('|'); S.act = { s: sid, b: bid }; return paintHarmony(); } // elegir el compás sin enfocar ni mover la página
     if (b.dataset.hplay) return hearChange(b.dataset.hplay);
+    if (b.dataset.hput) return putSuggested(b.dataset.hput);
     if (b.dataset.ins) return insertChord(b.dataset.ins);
     if (b.dataset.pchip) return insertPartText(b.dataset.pchip);
     if (b.dataset.ok) return okBar(b.dataset.ok);
