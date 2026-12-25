@@ -2,6 +2,7 @@
 // Correr: cd tests && npm run test:harmony
 import assert from 'node:assert/strict';
 import * as T from '../js/theory.js';
+import * as H from '../js/harmony.js';
 import { chordTones } from '../js/instruments.js';
 
 let n = 0;
@@ -40,6 +41,34 @@ t('chordTones etiqueta cada nota según el cifrado', () => {
   assert.equal(lab('C13', 9), '13'); assert.equal(lab('C6', 9), '6');
   assert.equal(lab('Cadd9', 2), '9'); assert.equal(lab('Csus2', 2), '2'); assert.equal(lab('Csus4', 5), '4'); assert.equal(lab('Cm11', 5), '11');
   assert.deepEqual(chordTones('G7').labels, ['R', '3', '5', 'b7']);
+});
+
+const sc = (s, k) => H.chordScales(s, k).map((x) => x.name + ': ' + x.notes.join(' '));
+
+t('los grados se escriben por su letra, no todos con sostenidos', () => {
+  assert.deepEqual([1, 3, 6, 8, 10].map((x) => H.degName('C', x)), ['Db', 'Eb', 'F#', 'Ab', 'Bb']);
+  assert.equal(H.degName('G', 8), 'Eb'); assert.equal(H.degName('E', 10), 'D'); assert.equal(H.degName('F#', 10), 'E');
+  assert.deepEqual([3, 8, 10, 11].map((x) => H.degName('Am', x)), ['C', 'F', 'G', 'G#']);
+  assert.equal(H.spell('F', 3, 2, 'C'), 'Ab');
+});
+t('un grado que pediría doble alteración cae a nm() y sigue siendo un acorde válido', () => {
+  const x = H.degName('Db', 8); assert.equal(x, 'A'); assert.ok(T.chord(x));
+  assert.equal(H.degName('', 10), 'Bb'); assert.equal(H.degName('H#', 10), 'Bb');
+});
+t('escalas del acorde', () => {
+  assert.deepEqual(sc('A7', 'E'), ['A mixolidia: A B C# D E F# G', 'A pentatónica menor: A C D E G']);
+  assert.deepEqual(sc('E7#9', 'E'), ['E mixolidia: E F# G# A B C# D', 'E pentatónica menor: E G A B D']);
+  assert.deepEqual(sc('B7', 'E'), ['B mixolidia: B C# D# E F# G# A']);
+  assert.deepEqual(sc('Am', 'C'), ['A eólica: A B C D E F G']);
+  assert.deepEqual(sc('Dm7', 'C'), ['D dórica: D E F G A B C']);
+  assert.deepEqual(sc('Bm7b5', 'C'), ['B locria: B C D E F G A']);
+  assert.deepEqual(sc('E7', 'Am'), ['E frigia dominante: E F G# A B C D']);
+  assert.deepEqual(sc('G7b9', 'C'), ['G frigia dominante: G Ab B C D Eb F']);
+  assert.deepEqual(sc('Bb', 'C'), ['Bb lidia: Bb C D E F G A']);
+  assert.deepEqual(sc('Cm7', 'C'), ['C dórica: C D Eb F G A Bb']);
+  assert.equal(H.chordScales('Cdim7', 'C')[0].name, 'C disminuida'); assert.equal(H.chordScales('Cdim7', 'C')[0].notes.length, 8);
+  assert.equal(H.chordScales('Caug', 'C')[0].name, 'C tonos enteros');
+  assert.deepEqual(H.chordScales('xyz', 'C'), []); assert.deepEqual(H.chordScales('', ''), []);
 });
 
 console.log(n + ' pruebas de armonía pasaron');

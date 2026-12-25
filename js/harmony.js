@@ -1,0 +1,52 @@
+// Armonía del chart: cómo se escribe cada nota, qué escalas le quedan a un acorde, el análisis de la canción en orden,
+// qué acordes pueden seguir y qué bajos se pueden mover. Funciones puras: sin DOM y sin estado.
+import { chord, qtype, pcOf, nm, parseKey, DIA } from './theory.js';
+import { chordTones } from './instruments.js';
+
+// ---------- nombres de notas ----------
+const LET = 'CDEFGAB', NAT = [0, 2, 4, 5, 7, 9, 11];
+// Nota a `semis` semitonos de `root`, escrita con la letra que está `steps` letras arriba (Bb y no A# para el 7 bajado de C).
+// Si haría falta doble alteración, se usa el nombre simple de nm().
+export function spell(root, semis, steps, key) {
+  const pc = (((pcOf(root) + semis) % 12) + 12) % 12, li = (LET.indexOf(root[0]) + steps) % 7;
+  let d = (pc - NAT[li] + 12) % 12; if (d > 6) d -= 12;
+  return d === 0 ? LET[li] : d === 1 ? LET[li] + '#' : d === -1 ? LET[li] + 'b' : nm(pc, key);
+}
+// Letra que le toca a cada grado cromático del tono: I, bII, II, bIII, III, IV, #IV, V, bVI, VI, bVII, VII.
+const DEG = [0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6];
+export const degName = (key, semis) => { const s = ((semis % 12) + 12) % 12; return spell(parseKey(key).root, s, DEG[s], key); };
+
+// ---------- escalas ----------
+const SC = {
+  'jónica': [0, 2, 4, 5, 7, 9, 11], 'dórica': [0, 2, 3, 5, 7, 9, 10], 'frigia': [0, 1, 3, 5, 7, 8, 10], 'lidia': [0, 2, 4, 6, 7, 9, 11],
+  'mixolidia': [0, 2, 4, 5, 7, 9, 10], 'eólica': [0, 2, 3, 5, 7, 8, 10], 'locria': [0, 1, 3, 5, 6, 8, 10], 'frigia dominante': [0, 1, 4, 5, 7, 8, 10],
+  'pentatónica menor': [0, 3, 5, 7, 10], 'disminuida': [0, 2, 3, 5, 6, 8, 9, 11], 'tonos enteros': [0, 2, 4, 6, 8, 10],
+};
+const PENT = [0, 2, 3, 4, 6]; // letras de la pentatónica menor
+const MODE = { maj: { 0: 'jónica', 2: 'dórica', 4: 'frigia', 5: 'lidia', 7: 'mixolidia', 9: 'eólica', 11: 'locria' },
+  min: { 0: 'eólica', 2: 'locria', 3: 'jónica', 5: 'dórica', 7: 'frigia', 8: 'lidia', 10: 'mixolidia' } };
+function scale(root, name, key) {
+  const iv = SC[name];
+  const notes = name === 'pentatónica menor' ? iv.map((x, i) => spell(root, x, PENT[i], key))
+    : iv.length === 7 ? iv.map((x, i) => spell(root, x, i, key)) : iv.map((x) => nm(pcOf(root) + x, key));
+  return { name: root + ' ' + name, notes };
+}
+const triad = (q) => { const ty = qtype(q); return ty === 'hdim' ? 'dim' : ty; };
+// Acorde de tipo dominante: tiene tercera mayor y séptima menor (7, 9, 13 y sus alterados).
+const isDom = (ct) => !!ct && ct.ivs.includes(4) && ct.ivs.includes(10);
+const diatonic = (p, iv, tr) => DIA[p.min ? 'min' : 'maj'].find((d) => !d[3] && d[0] === iv && d[1] === tr);
+
+// Escalas que le quedan a un acorde dentro del tono.
+export function chordScales(sym, key) {
+  const c = chord(String(sym || '')); if (!c) return [];
+  const p = parseKey(key), iv = (pcOf(c.r) - p.t + 12) % 12, tr = triad(c.q), ct = chordTones(sym), dom = isDom(ct);
+  const mk = (...names) => names.map((x) => scale(c.r, x, key));
+  if (/#9/.test(c.q)) return mk('mixolidia', 'pentatónica menor');
+  if (/b9|b13/.test(c.q)) return mk('frigia dominante');
+  if (dom && !p.min && (iv === 0 || iv === 5)) return mk('mixolidia', 'pentatónica menor'); // blues: I7 y IV7
+  if (p.min && tr === 'maj' && iv === 7) return mk('frigia dominante'); // el V mayor del tono menor
+  const mode = MODE[p.min ? 'min' : 'maj'][iv];
+  if (mode && diatonic(p, iv, tr) && !(dom && mode !== 'mixolidia')) return mk(mode);
+  if (dom || (/sus/.test(c.q) && ct.ivs.includes(10))) return mk('mixolidia');
+  return mk({ maj: 'lidia', min: 'dórica', hdim: 'locria', dim: 'disminuida', aug: 'tonos enteros' }[qtype(c.q)]);
+}
