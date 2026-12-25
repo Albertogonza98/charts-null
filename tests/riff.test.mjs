@@ -191,4 +191,42 @@ t('revisión: el primer toque adelantado tras la cuenta no se pierde al grabar c
   assert.deepEqual(a3.passes, [q]);
 });
 
+// ---------- tono a partir de las notas ----------
+// Alturas MIDI en el orden en que suenan. La 2 = 45, Mi 2 = 40, Do 3 = 48.
+const gk = (m) => R.guessKey(m);
+t('tono: sin notas no hay nada que proponer', () => {
+  assert.equal(gk([]), null);
+  assert.equal(gk(null), null);
+});
+t('tono: la escala de Do mayor que empieza en Do es Do mayor', () => {
+  assert.deepEqual(gk([48, 50, 52, 53, 55, 57, 59, 60]), { root: 'C', scale: 'mayor' });
+});
+t('tono: las mismas notas que empiezan y acaban en La son La menor', () => {
+  assert.deepEqual(gk([45, 47, 48, 50, 52, 53, 55, 57]), { root: 'A', scale: 'menor' });
+});
+t('tono: un riff pentatónico sobre Mi grave es Mi menor', () => {
+  assert.deepEqual(gk([40, 43, 45, 40, 47, 50, 45, 43, 40]), { root: 'E', scale: 'menor' });
+});
+t('tono: Sol con Fa natural es Sol mixolidia', () => {
+  assert.deepEqual(gk([43, 47, 50, 53, 52, 50, 48, 45, 43]), { root: 'G', scale: 'mix' });
+});
+t('tono: Re con Si natural y Fa natural es Re dórica', () => {
+  assert.deepEqual(gk([50, 52, 53, 55, 57, 59, 60, 62]), { root: 'D', scale: 'dor' });
+});
+t('tono: La con Fa y Sol sostenido es La menor armónica', () => {
+  assert.deepEqual(gk([45, 47, 48, 50, 52, 53, 56, 57]), { root: 'A', scale: 'arm' });
+});
+t('tono: una nota de paso fuera de la escala no cambia el tono', () => {
+  assert.deepEqual(gk([45, 48, 50, 51, 52, 55, 52, 48, 45]), { root: 'A', scale: 'menor' });
+});
+t('tono: una sola nota propone esa nota como tono mayor', () => {
+  assert.deepEqual(gk([45]), { root: 'A', scale: 'mayor' });
+});
+t('tono: el resultado siempre es una tónica y una escala que la segunda voz acepta', () => {
+  for (let a = 0; a < 12; a++) for (let b = 0; b < 12; b++) {
+    const g = gk([40 + a, 52 + b, 47 + a]);
+    assert.ok(R.ROOTS.includes(g.root) && Object.hasOwn(R.SCALES, g.scale), a + ',' + b);
+  }
+});
+
 console.log(n + ' pruebas de riffs pasaron');

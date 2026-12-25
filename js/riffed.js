@@ -182,6 +182,21 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   let lastKey = '', lastT = 0, rec = null, sel = null, drag = null, justDragged = 0; // sel: tramo seleccionado {g: 's' pisadas | 't' resultado, a, b}
   let HC = {}, hmiss = 0, tt = [], takeNodes = [], takeTimer = 0, playing = false, closed = false;
   const sm = () => stringMidis(kind, R.tuning);
+  // Tono de la segunda voz: sale de las notas del riff (el resultado, o las pisadas si aún no hay resultado) mientras nadie
+  // lo elija a mano. Al abrir un riff guardado sigue siendo automático solo si lo guardado coincide con lo que dan sus notas.
+  const guess = () => {
+    const m = sm(), out = [];
+    if (Object.keys(R.cells).length) RF.cellsToNotes(R.cells).forEach((q) => { if (q.s < m.length) out.push(m[q.s] + q.f); });
+    else R.steps.forEach((st) => Object.keys(st).map(Number).filter((q) => q < m.length).sort((x, y) => x - y).forEach((q) => out.push(m[q] + +st[q])));
+    return RF.guessKey(out);
+  };
+  function autoKey() {
+    if (!R.auto) return false;
+    const g = guess();
+    if (!g || (g.root === R.harm.root && g.scale === R.harm.scale)) return false;
+    R.harm.root = g.root; R.harm.scale = g.scale; return true;
+  }
+  { const g = guess(); R.auto = !riff.harm || (!!g && g.root === riff.harm.root && g.scale === riff.harm.scale); autoKey(); }
   const inc = () => 16 / R.div;
   const order = () => R.steps.map((s, i) => (Object.keys(s).length ? i : -1)).filter((i) => i >= 0);
   const say = (t) => { $('msg').textContent = t; clearTimeout(say.t); say.t = setTimeout(() => { if (!closed) $('msg').textContent = ''; }, 5000); };
@@ -195,11 +210,12 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   const harmOut = () => (R.harm.iv === 'no' ? null : { iv: R.harm.iv, root: R.harm.root, scale: R.harm.scale });
   const fields = () => ({ steps: JSON.stringify(R.steps), notes: JSON.stringify(RF.cellsToNotes(R.cells)), bars: JSON.stringify(R.bars), div: JSON.stringify(R.div), tuning: JSON.stringify(R.tuning), harm: JSON.stringify(harmOut()) });
   // La toma y la vuelta elegida van en el estado: si no, tras deshacer una grabación, corregir una pisada la volvería a aplicar.
-  const state = () => JSON.stringify({ steps: R.steps, cells: R.cells, bars: R.bars, div: R.div, tuning: R.tuning, harm: R.harm, hand: R.hand, take: R.take, pick: R.pick });
+  const state = () => JSON.stringify({ steps: R.steps, cells: R.cells, bars: R.bars, div: R.div, tuning: R.tuning, harm: R.harm, auto: R.auto, hand: R.hand, take: R.take, pick: R.pick });
   let saved = fields(), last = state();
   const undoStack = [];
   // Después de cada cambio: el estado anterior queda para deshacer y se guardan los campos que cambiaron.
   function done() {
+    if (autoKey()) { $('hroot').value = R.harm.root; $('hscale').value = R.harm.scale; renderHarm(); }
     const st = state();
     if (st !== last) { undoStack.push(last); if (undoStack.length > 100) undoStack.shift(); last = st; }
     const f = fields();
@@ -249,10 +265,11 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   function renderHarm() {
     const r = RF.harmCells(R.cells, sm(), R.harm); HC = r.cells; hmiss = r.miss;
     const on = R.harm.iv !== 'no';
+    const how = R.auto ? ' El tono y la escala salen de las notas del riff; si los cambias a mano, se quedan como los dejes.' : '';
     $('htab').innerHTML = on ? riffTabHTML(R, HC, true) : '';
-    $('hinfo').textContent = !on ? 'Elige un intervalo para generar la segunda voz. Se calcula sola a partir del resultado de arriba y cambia cuando lo editas.'
+    $('hinfo').textContent = (!on ? 'Elige un intervalo para generar la segunda voz. Se calcula sola a partir del resultado de arriba y cambia cuando lo editas.'
       : !Object.keys(HC).length && !hmiss ? 'El resultado de arriba está vacío.'
-      : 'Segunda voz: ' + RF.harmLabel(R.harm) + '. Tablatura para el segundo instrumento, misma afinación.' + (hmiss ? ' ' + hmiss + ' nota(s) quedaron fuera del brazo.' : '');
+      : 'Segunda voz: ' + RF.harmLabel(R.harm) + '. Tablatura para el segundo instrumento, misma afinación.' + (hmiss ? ' ' + hmiss + ' nota(s) quedaron fuera del brazo.' : '')) + how;
   }
   function render() {
     const n = R.tuning.length, st = inc();
@@ -572,8 +589,8 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   $('rec').onclick = () => (rec ? recEnd() : recStart());
   $('play').onclick = toggle; $('hplay').onclick = toggle;
   $('hiv').onchange = (e) => { R.harm.iv = e.target.value; done(); renderHarm(); };
-  $('hroot').onchange = (e) => { R.harm.root = e.target.value; done(); renderHarm(); };
-  $('hscale').onchange = (e) => { R.harm.scale = e.target.value; done(); renderHarm(); };
+  $('hroot').onchange = (e) => { R.auto = false; R.harm.root = e.target.value; done(); renderHarm(); };
+  $('hscale').onchange = (e) => { R.auto = false; R.harm.scale = e.target.value; done(); renderHarm(); };
   $('hmix').onchange = (e) => { P.mix = e.target.value; savePrefs(); };
   $('htab').addEventListener('click', (e) => { const c = e.target.closest('[data-hp]'); if (!c || rec) return; const v = HC[c.dataset.hp + ',' + c.dataset.hs]; if (v != null) play(kind, [sm()[+c.dataset.hs] + v]); });
   $('cps').onclick = () => copy('s'); $('cpsn').onclick = () => copy('s', true); $('pss').onclick = () => paste('s');

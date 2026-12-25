@@ -172,4 +172,26 @@ export function harmCells(cells, sm, harm) {
 }
 // Tono y escala con que empieza la segunda voz: los del tono de la canción.
 export function harmDefault(key) { const p = parseKey(key); return { iv: 'no', root: ROOTS[p.t], scale: p.min ? 'menor' : 'mayor' }; }
+// Tono y escala que mejor explican las notas del riff, o null si no hay notas. midis: alturas MIDI en el orden en que suenan.
+// Primero cuenta cuántas notas caben en la escala. Entre escalas con las mismas notas (Do mayor, La menor, Sol mixolidia)
+// gana la tónica con más peso: la nota con que empieza el riff, la más grave, la última y la que más se repite.
+// Si aun así empatan, van primero mayor y menor natural.
+const PREF = { mayor: 4, menor: 3, mix: 2, dor: 1, arm: 0 };
+export function guessKey(midis) {
+  const ms = (midis || []).filter(isInt);
+  if (!ms.length) return null;
+  const pc = (m) => ((m % 12) + 12) % 12, cnt = new Array(12).fill(0);
+  ms.forEach((m) => { cnt[pc(m)]++; });
+  const first = pc(ms[0]), last = pc(ms[ms.length - 1]), low = pc(Math.min(...ms));
+  let best = null, top = -1;
+  for (let r = 0; r < 12; r++) {
+    const tonic = cnt[r] / ms.length + (r === first ? 0.5 : 0) + (r === low ? 0.25 : 0) + (r === last ? 0.25 : 0);
+    for (const k of Object.keys(SCALES)) {
+      const fit = SCALES[k][1].reduce((a, x) => a + cnt[(r + x) % 12], 0) / ms.length;
+      const sc = fit * 10 + tonic + PREF[k] * 0.001;
+      if (sc > top) { top = sc; best = { root: ROOTS[r], scale: k }; }
+    }
+  }
+  return best;
+}
 export const harmLabel = (h) => (h && Object.hasOwn(HIV, h.iv) && Object.hasOwn(SCALES, h.scale) ? HIV[h.iv][0] + ' en ' + h.root + ' ' + SCALES[h.scale][0] : '');
