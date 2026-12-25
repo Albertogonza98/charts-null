@@ -46,6 +46,7 @@ export function cleanRiff(x) {
     else alts.push({ df: isInt(a.df) && Math.abs(a.df) <= MAXFRET ? a.df : 0, ds: isInt(a.ds) && Math.abs(a.ds) < n ? a.ds : 0 });
   }
   if (alts.length) out.alts = alts;
+  if (lagOf(x.lag)) out.lag = x.lag;
   return out;
 }
 // Una pisada con solo las cuerdas que existen y trastes válidos.
@@ -317,3 +318,21 @@ export function transposeRiff(r, n, sm) {
   const h = r && r.harm, i = h ? ROOTS.indexOf(h.root) : -1;
   return { steps: main.out.slice(0, steps.length), notes, alts, harm: h ? { ...h, root: i < 0 ? h.root : ROOTS[(((i + n) % 12) + 12) % 12] } : null, moved };
 }
+// Lo que un riff le debe a la canción: los medios tonos que todavía tiene que moverse para alcanzarla (negativo: le falta
+// bajar). Se apunta cuando la canción se transpone y el riff no cabe en el instrumento; sin esa cuenta, al regresar el tono
+// el riff se movía y quedaba fuera del tono de la canción.
+const lagOf = (v) => (isInt(v) && Math.abs(v) < 12 ? v : 0);
+// El riff siguiendo a la canción n medios tonos: se mueve lo que ya debía más n. {out, lag}: out es lo que da transposeRiff,
+// o null si el riff se queda como está; lag es lo que queda debiendo (0 si alcanzó a la canción). Deber una octava entera
+// es estar otra vez en el tono, así que la cuenta nunca pasa de 11.
+export function followSong(r, n, sm) {
+  const lag = lagOf(r && r.lag);
+  if (!isInt(n)) return { out: null, lag };
+  const want = ((lag + n) % 12) || 0;
+  if (!want) return { out: null, lag: 0 };
+  const out = transposeRiff(r, want, sm);
+  return out ? { out, lag: 0 } : { out: null, lag: want };
+}
+// Lo que queda debiendo un riff después de moverlo a mano m medios tonos. El que no debía nada sigue sin deber: moverlo a
+// mano es ponerlo en otro tono a propósito.
+export const lagAfter = (lag, m) => (lagOf(lag) && isInt(m) ? ((lagOf(lag) - m) % 12) || 0 : lagOf(lag));

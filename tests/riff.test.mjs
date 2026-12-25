@@ -409,4 +409,47 @@ t('transponer: un riff vacío, sin segunda voz ni posiciones, o sin afinación n
   assert.equal(R.transposeRiff({ steps: [{ 0: 1 }], notes: [] }, 1, 6), null);
 });
 
+// ---------- el riff que no pudo seguir a la canción ----------
+// lag: los medios tonos que el riff todavía tiene que moverse para alcanzar a la canción (negativo: le falta bajar).
+const BASS = [28, 33, 38, 43]; // bajo de cuatro cuerdas: E A D G
+const line = (o) => ({ steps: [{ 0: 0 }, { 0: 3 }], notes: [{ p: 0, s: 0, f: 0 }, { p: 4, s: 0, f: 3 }], ...o }); // usa la cuerda más grave al aire
+t('seguir a la canción: el riff que cabe se mueve y no queda debiendo', () => {
+  const f = R.followSong(line(), 1, BASS);
+  assert.equal(f.lag, 0);
+  assert.deepEqual(f.out.notes, [{ p: 0, s: 0, f: 1 }, { p: 4, s: 0, f: 4 }]);
+});
+t('seguir a la canción: el que no cabe se queda y apunta lo que debe; al regresar el tono no se mueve', () => {
+  assert.deepEqual(R.followSong(line(), -1, BASS), { out: null, lag: -1 });
+  assert.deepEqual(R.followSong(line({ lag: -1 }), 1, BASS), { out: null, lag: 0 }); // antes subía y quedaba medio tono arriba de la canción
+});
+t('seguir a la canción: lo que debe se junta, y se paga de un jalón cuando ya cabe', () => {
+  assert.deepEqual(R.followSong(line({ lag: -1 }), -1, BASS), { out: null, lag: -2 });
+  const f = R.followSong(line({ lag: -2 }), 5, BASS); // debe bajar 2 y la canción sube 5: sube 3
+  assert.equal(f.lag, 0);
+  assert.deepEqual(f.out.notes, [{ p: 0, s: 0, f: 3 }, { p: 4, s: 0, f: 6 }]);
+});
+t('seguir a la canción: deber una octava entera es estar otra vez en el tono', () => {
+  assert.deepEqual(R.followSong(line({ lag: -11 }), -1, BASS), { out: null, lag: 0 });
+});
+t('seguir a la canción: datos raros no truenan ni inventan deuda', () => {
+  assert.deepEqual(R.followSong(line(), 1.5, BASS), { out: null, lag: 0 });
+  assert.deepEqual(R.followSong(line({ lag: -1 }), 'x', BASS), { out: null, lag: -1 });
+  assert.deepEqual(R.followSong(line({ lag: 40 }), -1, BASS), { out: null, lag: -1 }); // una deuda que no es válida cuenta como cero
+  assert.deepEqual(R.followSong(line(), 1, null), { out: null, lag: 1 });
+});
+t('mover a mano un riff que debe paga su deuda; uno que no debe no queda debiendo', () => {
+  assert.equal(R.lagAfter(-2, -1), -1);
+  assert.equal(R.lagAfter(-2, 1), -3);
+  assert.equal(R.lagAfter(-1, -1), 0);
+  assert.equal(R.lagAfter(-1, 11), 0); // lo subió casi una octava: ya está en el tono
+  assert.equal(R.lagAfter(0, 5), 0);
+  assert.equal(R.lagAfter(undefined, 5), 0);
+});
+t('limpieza: lo que el riff debe se guarda solo si es un entero entre -11 y 11 que no sea cero', () => {
+  assert.equal(cl({ lag: -3 }).lag, -3);
+  assert.equal(cl({ lag: 11 }).lag, 11);
+  for (const v of [0, 12, -12, 1.5, '2', null, {}, NaN]) assert.equal('lag' in cl({ lag: v }), false);
+  assert.equal('lag' in R.cleanRiff(good()), false);
+});
+
 console.log(n + ' pruebas de riffs pasaron');

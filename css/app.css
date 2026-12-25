@@ -261,6 +261,7 @@ body.local .top::after{content:"Modo de prueba: se guarda solo en este navegador
 .rfitem .rfalt b{color:var(--ink)}
 .rfitem .rfinfo{margin:8px 0 2px;font-size:14px;color:var(--mut)}
 .rfitem .rfinfo p{margin:0 0 6px}
+.rfitem .rfinfo p.lag{color:var(--red)}
 .rfitem .rfinfo b{color:var(--ink)}
 .rfitem .rfinfo small{font-size:12.5px}
 .rfitem .rfinfo small.sc{display:block;margin-top:1px}
