@@ -1,6 +1,6 @@
 // Riffs en pantalla: la tablatura de solo lectura, la reproducción y el editor (pisadas, grabar el ritmo, resultado, segunda voz).
 // Este módulo toca el DOM y el audio; la lógica (limpieza, análisis de la toma, mover, pegar, segunda voz) está en riff.js.
-import { play, stringMidis } from './sound.js';
+import { play, stringMidis, audioCtx } from './sound.js';
 import { TUNINGS } from './instruments.js';
 import * as RF from './riff.js';
 
@@ -27,13 +27,18 @@ export function riffTabHTML({ tuning, bars, div }, cells, v2) {
   return h;
 }
 
-// ---------- audio propio: clic y nota guía ----------
+// ---------- clic y nota guía ----------
+// Suenan por el mismo motor de audio que las notas (sound.js). ensureAc() lo pide y, si estaba detenido, lo reactiva.
 let ac = null;
-function ensureAc() {
-  const C = window.AudioContext || window.webkitAudioContext;
-  if (!ac && C) { try { ac = new C({ latencyHint: 'interactive' }); } catch (e) { ac = new C(); } }
-  if (ac && ac.state !== 'running') ac.resume().catch(() => {});
-  return ac;
+function ensureAc() { ac = audioCtx(); return ac; }
+// Si el audio dice que corre pero su reloj no avanza (pasa en el iPhone al volver de una interrupción), se le da un empujón:
+// detenerlo y reactivarlo. o guarda la última lectura del reloj; regresa true mientras el reloj esté parado.
+function stalled(o, limit) {
+  if (!acOn()) { o.n = 0; return true; }
+  if (ac.currentTime !== o.ct) { o.ct = ac.currentTime; o.n = 0; return false; }
+  if (++o.n < limit) return false;
+  o.n = 0; const c = ac; try { c.suspend().then(() => c.resume()).catch(() => {}); } catch (e) {}
+  return true;
 }
 function blip(at, f, vol, len, type) {
   const o = ac.createOscillator(), g = ac.createGain();
@@ -53,7 +58,7 @@ let now = null;
 export function stopRiff() { const p = now; if (!p) return; now = null; clearTimeout(p.timer); if (p.onEnd) p.onEnd(); }
 export function playRiff({ kind, tuning, tempo, bars, src, onStep, onEnd }) {
   stopRiff();
-  const sm = stringMidis(kind, tuning), total = bars * 16, ms = 60000 / clampTempo(tempo) / 4, me = { timer: 0, onEnd }, t0 = performance.now();
+  const sm = stringMidis(kind, tuning), total = bars * 16, ms = 60000 / clampTempo(tempo) / 4, me = { timer: 0, onEnd }, t0 = performance.now(), clock = {};
   let step = 0;
   ensureAc();
   const tick = () => {
@@ -65,6 +70,8 @@ export function playRiff({ kind, tuning, tempo, bars, src, onStep, onEnd }) {
       if (w != null) notes.push(sm[s] + w);
     }
     notes.sort((x, y) => x - y);
+    if (!acOn()) ensureAc(); // si el navegador detuvo el audio, se reactiva aquí y no hasta la siguiente vez que se le dé a oír
+    stalled(clock, 4);
     if (q.click && p % 4 === 0 && acOn()) clickAt(ac.currentTime + 0.03, p % 16 === 0, 0.45); // 0.03: lo mismo que tarda en sonar la guitarra
     if (notes.length) play(kind, notes, notes.length > 1 ? 0.012 : 0);
     if (onStep) onStep(p);
@@ -451,7 +458,7 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
     if (ac && ac.state !== 'running') await Promise.race([ac.resume().catch(() => {}), new Promise((r) => setTimeout(r, 300))]);
     if (closed || rec) return;
     const beat = 60 / R.tempo, lead = 0.25, lat = ac ? ac.outputLatency || ac.baseLatency || 0 : 0;
-    rec = { ord, beat, sx: beat * 250, multi: P.multi, L: R.bars * 16 * beat * 250, a0: ac ? ac.currentTime + lead : 0, p0: performance.now() + (lead + lat) * 1000, zero: 0, next: 0, times: [], k: 0, c: 0, txt: '', timer: 0 };
+    rec = { ord, beat, lat, sx: beat * 250, multi: P.multi, L: R.bars * 16 * beat * 250, a0: ac ? ac.currentTime + lead : 0, p0: performance.now() + (lead + lat) * 1000, zero: 0, next: 0, times: [], k: 0, c: 0, txt: '', timer: 0, lost: !acOn(), clock: {} };
     rec.zero = rec.p0 + COUNT * beat * 1000;
     rec.timer = setInterval(recTick, 40);
     root.classList.add('rec'); $('rec').textContent = 'Terminar';
@@ -460,7 +467,14 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   // Cada 40 ms: programa el clic por adelantado en el reloj del audio y pone el texto de la zona. Aquí no se analiza nada.
   function recTick() {
     if (!rec) return;
-    if (acOn()) while (rec.a0 + rec.next * rec.beat < ac.currentTime + 0.3) { clickAt(rec.a0 + rec.next * rec.beat, rec.next % 4 === 0); rec.next++; }
+    // El clic va en el reloj del audio. Si el audio se detuvo (o su reloj se paró), al regresar se vuelve a amarrar al reloj
+    // de la página, que es con el que se miden los toques: el clic sigue en su lugar y los tiempos que pasaron ya no suenan.
+    if (!acOn()) { rec.lost = true; ensureAc(); }
+    else if (stalled(rec.clock, 10)) rec.lost = true;
+    else {
+      if (rec.lost) { rec.lost = false; rec.a0 = ac.currentTime + (rec.p0 - rec.lat * 1000 - performance.now()) / 1000; rec.next = Math.max(rec.next, Math.ceil((ac.currentTime + 0.02 - rec.a0) / rec.beat)); }
+      while (rec.a0 + rec.next * rec.beat < ac.currentTime + 0.3) { clickAt(rec.a0 + rec.next * rec.beat, rec.next % 4 === 0); rec.next++; }
+    }
     const t = performance.now(), b = Math.floor((t - rec.p0) / (rec.beat * 1000)), rel = t - rec.zero, n = rec.times.length;
     let txt;
     if (b < 0) txt = 'Prepárate';
@@ -478,6 +492,7 @@ export function openRiffEditor({ riff, kind, tempo, key, save, onClose }) {
   }
   function tap(ts) {
     if (!rec) return;
+    if (!acOn()) ensureAc(); // un toque es un gesto del usuario: es cuando el navegador sí deja reactivar el audio
     const t0 = performance.now(), t = ts > 0 && Math.abs(ts - t0) < 500 ? ts : t0, rel = t - rec.zero; // el momento del toque, no el de cuando se atendió
     if (rel < -rec.sx / 2) return say('Espera a que termine la cuenta de 4.');
     if (P.fb === 'guia') { if (acOn()) guideAt(ac.currentTime); }

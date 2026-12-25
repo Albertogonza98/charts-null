@@ -10,9 +10,13 @@ function audio() {
     ctx = new C(); out = ctx.createGain(); out.gain.value = 0.6;
     const comp = ctx.createDynamicsCompressor(); out.connect(comp); comp.connect(ctx.destination);
   }
-  if (ctx.state === 'suspended') ctx.resume();
+  // El navegador puede detener el audio (en el iPhone queda en "interrupted", no en "suspended"): se reactiva en cada uso.
+  if (ctx.state !== 'running') { try { const p = ctx.resume(); if (p && p.catch) p.catch(() => {}); } catch (e) {} }
   return ctx;
 }
+// El mismo motor de audio para todo lo que suena (notas, clic y nota guía): con uno aparte para el clic, si el navegador
+// lo detenía a media grabación el clic ya no regresaba, porque solo el de las notas se reactiva en cada nota.
+export const audioCtx = () => audio();
 const hz = (m) => 440 * 2 ** ((m - 69) / 12);
 function norm(d) { let p = 0; for (let i = 0; i < d.length; i++) p = Math.max(p, Math.abs(d[i])); if (p) for (let i = 0; i < d.length; i++) d[i] *= 0.8 / p; }
 // Cuerda pulsada (Karplus-Strong).
