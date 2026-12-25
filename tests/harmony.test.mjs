@@ -71,4 +71,51 @@ t('escalas del acorde', () => {
   assert.deepEqual(H.chordScales('xyz', 'C'), []); assert.deepEqual(H.chordScales('', ''), []);
 });
 
+const SONG = [
+  { id: 'A', name: 'Verso', bars: [{ id: 'a1', text: 'E7#9' }, { id: 'a2', text: '%' }, { id: 'a3', text: 'A7' }, { id: 'a4', text: 'E9' }] },
+  { id: 'B', name: 'Coro', bars: [{ id: 'b1', text: '' }, { id: 'b2', text: 'B7 / A7 /' }, { id: 'b3', text: 'N.C. <b>x</b>' }] },
+];
+t('armonía en orden, con % resuelto', () => {
+  const h = H.songHarmony(SONG, 'E');
+  assert.deepEqual(h[0].bars[1], { id: 'a2', n: 2, rep: true, items: [{ sym: 'E7#9', rom: 'I7#9', fn: 'Tónica' }] });
+  assert.deepEqual(h[0].bars[2].items, [{ sym: 'A7', rom: 'IV7', fn: 'Subdominante' }]);
+  assert.deepEqual(h[1].bars[0].items, []);
+  assert.deepEqual(h[1].bars[1].items.map((x) => x.sym + ' ' + x.rom + ' ' + x.fn), ['B7 V7 Dominante', 'A7 IV7 Subdominante']);
+  assert.deepEqual(h[1].bars[2].items, [{ sym: 'N.C.', rom: '', fn: 'sin acorde' }, { sym: '<b>x</b>', rom: '', fn: 'no reconocido' }]);
+  assert.equal(H.songHarmony([{ id: 'A', name: '', bars: [{ id: 'a1', text: '%' }] }], 'C')[0].bars[0].items.length, 0);
+});
+t('acorde activo y acorde siguiente', () => {
+  const a = (s, b) => { const x = H.activeOf(SONG, s, b); return [x.sym, x.next]; };
+  assert.deepEqual(a('A', 'a3'), ['A7', 'E9']);
+  assert.deepEqual(a('A', 'a4'), ['E9', 'B7']);      // cruza de sección y salta el compás vacío
+  assert.deepEqual(a('A', 'a1'), ['E7#9', 'E7#9']);  // el % cuenta como el mismo acorde
+  assert.deepEqual(a('B', 'b2'), ['A7', null]);      // último acorde del compás; después no hay más acordes
+  assert.deepEqual(a('B', 'b1'), [null, 'B7']);
+  assert.equal(H.activeOf(SONG, 'A', 'a2').text, 'E7#9');
+  assert.deepEqual(H.activeOf(SONG, 'A', 'a1').chart, ['E7#9', 'A7', 'E9', 'B7']);
+});
+t('no truena con datos raros', () => {
+  assert.deepEqual(H.activeOf(SONG, 'Z', 'zz'), { sym: null, next: null, chart: ['E7#9', 'A7', 'E9', 'B7'], text: '' });
+  assert.deepEqual(H.activeOf([], null, null), { sym: null, next: null, chart: [], text: '' });
+  assert.deepEqual(H.songHarmony([{ id: 'A', name: 'x', bars: [] }], ''), [{ id: 'A', name: 'x', bars: [] }]);
+  assert.equal(H.songHarmony(SONG, 'H#')[0].bars[2].items[0].rom, 'VI7'); // tono inválido: se analiza en C
+});
+t('poner un acorde en el texto de un compás', () => {
+  assert.equal(H.putChord('C', 'C/E', 'replace'), 'C/E');
+  assert.equal(H.putChord('C / G /', 'G7/B', 'replace'), 'C / G7/B /');
+  assert.equal(H.putChord('C / / /', 'G/B', 'append'), 'C G/B / / /');
+  assert.equal(H.putChord('Am F', 'C', 'append'), 'Am F C');
+  assert.equal(H.putChord('', 'C', 'append'), 'C'); assert.equal(H.putChord('/ /', 'C', 'replace'), '/ / C');
+});
+t('la armonía dicha en palabras', () => {
+  assert.equal(H.degWords('A7', 'E'), 'acorde 4 de Mi mayor'); assert.equal(H.degWords('E7#9', 'E'), 'acorde 1 de Mi mayor');
+  assert.equal(H.degWords('Bb', 'C'), 'acorde 7 bajado de Do mayor'); assert.equal(H.degWords('C', 'Am'), 'acorde 3 de La menor');
+  assert.equal(H.degWords('F#7', 'C'), 'acorde 4 subido de Do mayor'); assert.equal(H.degWords('xyz', 'C'), '');
+  assert.equal(H.plainFn('Tónica'), 'casa: aquí descansa la canción'); assert.equal(H.plainFn('Subdominante'), 'se aleja de casa');
+  assert.equal(H.plainFn('Dominante'), 'tensión: pide volver a casa'); assert.equal(H.plainFn('Dominante (menor armónica), muy común'), 'tensión: pide volver a casa');
+  assert.equal(H.plainFn('Dominante secundaria hacia ii', 'Dm'), 'tensión de paso: empuja hacia Dm');
+  assert.equal(H.plainFn('Préstamo del modo menor'), 'prestado del tono menor: color más oscuro'); assert.equal(H.plainFn('Préstamo del modo mayor'), 'prestado del tono mayor: color más claro');
+  assert.equal(H.plainFn('Fuera del tono'), 'no es del tono: color de paso'); assert.equal(H.plainFn('sin acorde'), 'sin acorde');
+});
+
 console.log(n + ' pruebas de armonía pasaron');

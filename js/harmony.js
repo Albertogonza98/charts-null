@@ -1,6 +1,6 @@
 // Armonía del chart: cómo se escribe cada nota, qué escalas le quedan a un acorde, el análisis de la canción en orden,
 // qué acordes pueden seguir y qué bajos se pueden mover. Funciones puras: sin DOM y sin estado.
-import { chord, qtype, pcOf, nm, parseKey, DIA } from './theory.js';
+import { chord, qtype, pcOf, nm, parseKey, keyLabel, DIA, tok, toks, roman, judge, palette } from './theory.js';
 import { chordTones } from './instruments.js';
 
 // ---------- nombres de notas ----------
@@ -49,4 +49,65 @@ export function chordScales(sym, key) {
   if (mode && diatonic(p, iv, tr) && !(dom && mode !== 'mixolidia')) return mk(mode);
   if (dom || (/sus/.test(c.q) && ct.ivs.includes(10))) return mk('mixolidia');
   return mk({ maj: 'lidia', min: 'dórica', hdim: 'locria', dim: 'disminuida', aug: 'tonos enteros' }[qtype(c.q)]);
+}
+
+// ---------- la canción en orden ----------
+const onlyRep = (text) => { const ts = toks(text); return ts.length === 1 && ts[0] === '%'; };
+// Texto de cada compás con el % resuelto (repite el compás anterior de su sección), en el orden de la canción.
+function flat(secs) {
+  const out = [];
+  (secs || []).forEach((x) => { let prev = '';
+    (x.bars || []).forEach((b, j) => { const rep = onlyRep(b.text), text = rep ? prev : String(b.text || ''); prev = text; out.push({ sec: x.id, bar: b.id, n: j + 1, rep, text }); }); });
+  return out;
+}
+const chordsOf = (text) => toks(text).filter((t) => tok(t).k === 'ch');
+// secs: [{id, name, bars: [{id, text}]}] -> por sección y compás, cada acorde con su grado y su función.
+export function songHarmony(secs, key) {
+  const fl = flat(secs); let i = 0;
+  return (secs || []).map((x) => ({ id: x.id, name: x.name, bars: (x.bars || []).map(() => { const f = fl[i++];
+    const items = [];
+    toks(f.text).forEach((t) => { const k = tok(t);
+      if (k.k === 'ch') items.push({ sym: t, rom: roman(k.c, key), fn: judge(k.c, key) });
+      else if (k.k === 'nc') items.push({ sym: 'N.C.', rom: '', fn: 'sin acorde' });
+      else if (k.k === 'bad') items.push({ sym: t, rom: '', fn: 'no reconocido' }); });
+    return { id: f.bar, n: f.n, rep: f.rep, items }; }) }));
+}
+// Acorde activo (el último del compás), el acorde que sigue en la canción y los acordes distintos del chart, en orden.
+export function activeOf(secs, secId, barId) {
+  const fl = flat(secs), chart = [];
+  fl.forEach((f) => chordsOf(f.text).forEach((c) => { if (!chart.includes(c)) chart.push(c); }));
+  const i = fl.findIndex((f) => f.sec === secId && f.bar === barId);
+  if (i < 0) return { sym: null, next: null, chart, text: '' };
+  const cs = chordsOf(fl[i].text); let next = null;
+  for (let j = i + 1; j < fl.length && next == null; j++) next = chordsOf(fl[j].text)[0] ?? null;
+  return { sym: cs.length ? cs[cs.length - 1] : null, next, chart, text: fl[i].text };
+}
+// Texto de un compás con un acorde puesto: 'replace' cambia el último acorde, 'append' lo agrega justo después.
+export function putChord(text, sym, mode) {
+  const ts = toks(text); let i = -1;
+  ts.forEach((t, j) => { if (tok(t).k === 'ch') i = j; });
+  if (i < 0) ts.push(sym); else if (mode === 'replace') ts[i] = sym; else ts.splice(i + 1, 0, sym);
+  return ts.join(' ');
+}
+
+// ---------- en palabras ----------
+const WMAJ = ['1', '2 bajado', '2', '3 bajado', '3', '4', '4 subido', '5', '6 bajado', '6', '7 bajado', '7'];
+const WMIN = ['1', '2 bajado', '2', '3', '3 subido', '4', '4 subido', '5', '6', '6 subido', '7', '7 subido'];
+// "acorde 4 de Mi mayor": en qué nota del tono nace el acorde.
+export function degWords(sym, key) {
+  const c = chord(String(sym || '')); if (!c) return '';
+  const p = parseKey(key), k = p.root + (p.min ? 'm' : '');
+  return 'acorde ' + (p.min ? WMIN : WMAJ)[(pcOf(c.r) - p.t + 12) % 12] + ' de ' + keyLabel(k);
+}
+// La función que da judge(), dicha sin palabras de teoría.
+export function plainFn(fn, target) {
+  const f = String(fn || '');
+  if (f === 'Tónica') return 'casa: aquí descansa la canción';
+  if (f === 'Subdominante') return 'se aleja de casa';
+  if (f.startsWith('Dominante secundaria')) return 'tensión de paso: empuja hacia ' + (target || 'otro acorde');
+  if (f.startsWith('Dominante')) return 'tensión: pide volver a casa';
+  if (f === 'Préstamo del modo menor') return 'prestado del tono menor: color más oscuro';
+  if (f === 'Préstamo del modo mayor') return 'prestado del tono mayor: color más claro';
+  if (f === 'Fuera del tono') return 'no es del tono: color de paso';
+  return f;
 }
