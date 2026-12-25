@@ -27,7 +27,7 @@ let anT, presT = {}, touchT = 0, renderedSig = '';
 const band = () => S.bands.find((b) => b.id === S.bandId) || null;
 const song = () => S.songs.find((s) => s.id === S.songId) || null;
 const myInst = () => (band()?.members?.[S.user?.uid]?.instrument) || '';
-const toast = (t) => { const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), 2600); };
+const toast = (t, ms = 2600) => { const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), ms); };
 
 // ---------- plantillas ----------
 function secData(order, name, bars, o = {}) {
@@ -220,14 +220,15 @@ function exportRiff(r, fmt) {
     toast(fmt === 'mid' ? 'MIDI descargado' : 'MusicXML descargado');
   } catch (e) { console.warn(e); toast('No se pudo crear el archivo'); }
 }
-// Sube o baja un riff n medios tonos (pisadas, resultado, posiciones a mano y el tono de su segunda voz). false si alguna nota
-// se saldría del brazo: entonces el riff no se toca.
+// Sube o baja un riff n medios tonos (pisadas, resultado, posiciones a mano y el tono de su segunda voz). Regresa 'ok',
+// 'cuerdas' si alguna nota tuvo que pasarse a otra cuerda para caber, o '' si una nota no existe en el instrumento: entonces
+// el riff no se toca.
 function shiftRiff(r, n) {
-  const o = RF.transposeRiff(r, n, r.tuning.length); if (!o) return false;
+  const kind = kindOf(r.inst), o = kind === 'guitarra' || kind === 'bajo' ? RF.transposeRiff(r, n, stringMidis(kind, r.tuning)) : null; if (!o) return '';
   writeRiff(r.id, 'steps', o.steps, 0); writeRiff(r.id, 'notes', o.notes, 0);
   if ((r.alts || []).length) writeRiff(r.id, 'alts', o.alts, 0);
   if (o.harm) writeRiff(r.id, 'harm', o.harm, 0);
-  return true;
+  return o.moved ? 'cuerdas' : 'ok';
 }
 function riffClick(e) {
   const b = e.target.closest('button'); if (!b || !b.closest('#riffs')) return;
@@ -239,7 +240,7 @@ function riffClick(e) {
   if (a === 'edit') return editRiff(r);
   if (a === 'more') { rfMore = rfMore === r.id ? null : r.id; paintRiffs(); return; }
   if (a === 'mid' || a === 'xml') return exportRiff(r, a);
-  if (a === 'tdn' || a === 'tup') { const n = a === 'tup' ? 1 : -1; if (!shiftRiff(r, n)) return toast('No se puede: una nota se saldría del brazo'); paintRiffs(); return toast(r.name + ': medio tono ' + (n > 0 ? 'arriba' : 'abajo')); }
+  if (a === 'tdn' || a === 'tup') { const n = a === 'tup' ? 1 : -1, how = shiftRiff(r, n); if (!how) return toast('No se puede: el instrumento no tiene una nota tan ' + (n > 0 ? 'aguda' : 'grave')); paintRiffs(); return toast(r.name + ': medio tono ' + (n > 0 ? 'arriba' : 'abajo') + (how === 'cuerdas' ? '. Cambió de cuerdas para caber' : '')); }
   if (a === 'rename') {
     const v = it.querySelector('.rfmore input').value.trim().slice(0, 40);
     if (v && v !== r.name) { if (riffsOf(S.tab).some((x) => x.id !== r.id && x.name.toUpperCase() === v.toUpperCase())) return toast('Ya hay un riff con ese nombre'); writeRiff(r.id, 'name', v, 0); }
@@ -871,10 +872,11 @@ function transpose(n) {
   S.secs.forEach((x) => { const ch = {}; Object.entries(x.chords || {}).forEach(([id, v]) => (ch[id] = T.toks(v).map((t) => T.trTok(t, n, nk)).join(' '))); x.chords = ch; S.store.updateSection(S.bandId, S.songId, x.id, { chords: ch }).catch(failed); markReview(x.id, x.barIds || []); });
   // Los riffs de todos los instrumentos suben o bajan con la canción. El que no cabe en el brazo se queda y se avisa.
   closeRiffEditor(); stopRiff();
-  const stuck = S.riffs.filter((r) => !shiftRiff(r, n)).map((r) => r.name);
+  const stuck = [], crossed = [];
+  S.riffs.slice().forEach((r) => { const how = shiftRiff(r, n); if (!how) stuck.push(r.name); else if (how === 'cuerdas') crossed.push(r.name); });
   clearTimeout(keyT); keyT = 0; // el tono ya lo pone la transposición: no se vuelve a adivinar por haber movido los riffs
   writeSong('key', nk, 0, false); undoStack.length = 0;
-  renderSong(false); toast('Transpuesto a ' + nk + (stuck.length ? '. No se movió ' + stuck.join(', ') + ': una nota se sale del brazo' : ''));
+  renderSong(false); toast('Transpuesto a ' + nk + (crossed.length ? '. Cambió de cuerdas para caber: ' + crossed.join(', ') : '') + (stuck.length ? '. No se movió ' + stuck.join(', ') + ': el instrumento no tiene esa nota' : ''), stuck.length || crossed.length ? 6000 : 2600);
 }
 function nextOrder(i) { const a = S.secs[i]?.order || 0, b = S.secs[i + 1]?.order; return b == null ? a + 1000 : (a + b) / 2; }
 async function secOp(a, id, btn) {

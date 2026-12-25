@@ -345,29 +345,68 @@ t('posiciones: la limpieza deja solo posiciones con la forma esperada', () => {
 });
 
 // ---------- transponer un riff ----------
+// Altura de cada cuerda al aire: guitarra normal, y con la sexta en Re (D A D G B E).
+const SM = [40, 45, 50, 55, 59, 64], DROPD = [38, 45, 50, 55, 59, 64];
+const pitches = (figs, sm) => figs.map((g) => Object.keys(g).map((k) => sm[k] + g[k]).sort((x, y) => x - y));
 t('transponer: cada nota se mueve los mismos trastes, en pisadas, resultado y posiciones a mano', () => {
   const r = { steps: [{ 1: 7, 2: 6 }, {}, { 0: 0 }], notes: [{ p: 0, s: 1, f: 7 }, { p: 0, s: 2, f: 6 }, { p: 4, s: 0, f: 0 }], alts: [{ df: 5, ds: 0 }, { steps: [{ 2: 2 }, { 1: 5 }] }], harm: { iv: '3u', root: 'E', scale: 'mix' } };
-  const o = R.transposeRiff(r, 2, 6);
+  const o = R.transposeRiff(r, 2, SM);
   assert.deepEqual(o.steps, [{ 1: 9, 2: 8 }, {}, { 0: 2 }]);
   assert.deepEqual(o.notes, [{ p: 0, s: 1, f: 9 }, { p: 0, s: 2, f: 8 }, { p: 4, s: 0, f: 2 }]);
   assert.deepEqual(o.alts, [{ df: 5, ds: 0 }, { steps: [{ 2: 4 }, { 1: 7 }] }]); // la posición movida sigue al riff; la escrita a mano sube igual
   assert.deepEqual(o.harm, { iv: '3u', root: 'F#', scale: 'mix' });
+  assert.equal(o.moved, false);
   assert.deepEqual(r.notes[0], { p: 0, s: 1, f: 7 }); // no toca el riff que recibe
 });
 t('transponer: bajar y luego subir lo deja como estaba', () => {
   const r = { steps: [{ 1: 7 }], notes: [{ p: 0, s: 1, f: 7 }], alts: [{ steps: [{ 2: 2 }] }], harm: { iv: 'no', root: 'C', scale: 'mayor' } };
-  const down = R.transposeRiff(r, -1, 6), back = R.transposeRiff(down, 1, 6);
+  const down = R.transposeRiff(r, -1, SM), back = R.transposeRiff(down, 1, SM);
   assert.equal(down.harm.root, 'B');
-  assert.deepEqual(back, r);
+  assert.deepEqual({ steps: back.steps, notes: back.notes, alts: back.alts, harm: back.harm }, r);
 });
-t('transponer: si una nota se sale del brazo no se mueve nada', () => {
-  assert.equal(R.transposeRiff({ steps: [{ 0: 0 }], notes: [{ p: 0, s: 0, f: 0 }] }, -1, 6), null);
-  assert.equal(R.transposeRiff({ steps: [], notes: [{ p: 0, s: 0, f: 24 }] }, 1, 6), null);
-  assert.equal(R.transposeRiff({ steps: [], notes: [{ p: 0, s: 0, f: 5 }], alts: [{ steps: [{ 0: 0 }] }] }, -1, 6), null);
+t('transponer: el acorde que no cabe se pasa a las cuerdas de al lado con las mismas notas', () => {
+  // El final del RIFF B: trastes 3 3 2 1 en las cuerdas A D G B. Dos medios tonos abajo la última quedaría en el traste -1.
+  const fig = { 1: 3, 2: 3, 3: 2, 4: 1 }, r = { steps: [fig], notes: [{ p: 0, s: 1, f: 3 }, { p: 0, s: 2, f: 3 }, { p: 0, s: 3, f: 2 }, { p: 0, s: 4, f: 1 }] };
+  const o = R.transposeRiff(r, -2, DROPD);
+  assert.deepEqual(o.steps, [{ 0: 8, 1: 6, 2: 5, 3: 3 }]);
+  assert.deepEqual(o.notes, [{ p: 0, s: 0, f: 8 }, { p: 0, s: 1, f: 6 }, { p: 0, s: 2, f: 5 }, { p: 0, s: 3, f: 3 }]);
+  assert.equal(o.moved, true);
+  assert.deepEqual(pitches(o.steps, DROPD), pitches([fig], DROPD).map((l) => l.map((m) => m - 2)));
 });
-t('transponer: un riff vacío o sin segunda voz ni posiciones no truena', () => {
-  assert.deepEqual(R.transposeRiff({ steps: [], notes: [] }, 3, 6), { steps: [], notes: [], alts: [], harm: null });
-  assert.deepEqual(R.transposeRiff({}, 0, 6), { steps: [], notes: [], alts: [], harm: null });
+t('transponer: si un acorde no cabe, todo el riff se pasa junto para que la mano no brinque', () => {
+  const r = { steps: [{ 1: 5, 2: 5 }, { 1: 1 }], notes: [] };
+  const o = R.transposeRiff(r, -2, DROPD);
+  assert.deepEqual(o.steps, [{ 0: 10, 1: 8 }, { 0: 6 }]);
+  assert.equal(o.moved, true);
+});
+t('transponer: si no hay un cambio de cuerdas que le sirva a todo el riff, cada acorde usa el suyo', () => {
+  // La primera nota ya está en la cuerda más grave y cabe donde está; la segunda está al aire y tiene que bajar de cuerda.
+  const o = R.transposeRiff({ steps: [{ 0: 5 }, { 1: 0 }], notes: [] }, -1, SM);
+  assert.deepEqual(o.steps, [{ 0: 4 }, { 0: 4 }]);
+  assert.equal(o.moved, true);
+});
+t('transponer: hacia arriba, lo que pasa del traste 24 se va a la cuerda más aguda de al lado', () => {
+  const o = R.transposeRiff({ steps: [{ 0: 24 }], notes: [] }, 1, SM);
+  assert.deepEqual(o.steps, [{ 1: 20 }]);
+  assert.equal(o.moved, true);
+});
+t('transponer: las pisadas y el resultado siguen amarrados aunque cambien de cuerda', () => {
+  const steps = [{ 1: 3, 2: 2 }, { 1: 1 }], notes = [{ p: 0, s: 1, f: 3 }, { p: 0, s: 2, f: 2 }, { p: 6, s: 1, f: 1 }];
+  assert.deepEqual(R.stepsRhythm(steps, R.notesToCells(notes), 6), [0, 6]);
+  const o = R.transposeRiff({ steps, notes }, -3, SM);
+  assert.equal(o.moved, true);
+  assert.deepEqual(R.stepsRhythm(o.steps, R.notesToCells(o.notes), 6), [0, 6]);
+});
+t('transponer: una nota que el instrumento no tiene no se mueve, y entonces no se mueve nada', () => {
+  assert.equal(R.transposeRiff({ steps: [{ 1: 5 }, { 0: 0 }], notes: [{ p: 0, s: 0, f: 0 }] }, -1, SM), null); // más grave que la sexta al aire
+  assert.equal(R.transposeRiff({ steps: [], notes: [{ p: 0, s: 5, f: 24 }] }, 1, SM), null);                  // más aguda que el traste 24 de la primera
+  assert.equal(R.transposeRiff({ steps: [], notes: [{ p: 0, s: 1, f: 5 }], alts: [{ steps: [{ 0: 0 }] }] }, -1, SM), null);
+});
+t('transponer: un riff vacío, sin segunda voz ni posiciones, o sin afinación no truena', () => {
+  assert.deepEqual(R.transposeRiff({ steps: [], notes: [] }, 3, SM), { steps: [], notes: [], alts: [], harm: null, moved: false });
+  assert.deepEqual(R.transposeRiff({}, 0, SM), { steps: [], notes: [], alts: [], harm: null, moved: false });
+  assert.equal(R.transposeRiff({ steps: [{ 0: 1 }], notes: [] }, 1, []), null);
+  assert.equal(R.transposeRiff({ steps: [{ 0: 1 }], notes: [] }, 1, 6), null);
 });
 
 console.log(n + ' pruebas de riffs pasaron');

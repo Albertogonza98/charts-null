@@ -282,18 +282,38 @@ export function guessKey(midis) {
 export const harmLabel = (h) => (h && Object.hasOwn(HIV, h.iv) && Object.hasOwn(SCALES, h.scale) ? HIV[h.iv][0] + ' en ' + h.root + ' ' + SCALES[h.scale][0] : '');
 
 // ---------- transponer ----------
-// El riff n medios tonos arriba (o abajo): cada nota se mueve n trastes en su misma cuerda, en las pisadas, en el resultado y
-// en las posiciones escritas a mano; las posiciones movidas ({df, ds}) siguen solas al riff, y el tono de la segunda voz sube
-// igual. Regresa {steps, notes, alts, harm} (harm null si no hay segunda voz), o null si alguna nota se saldría del brazo:
-// entonces no se mueve nada.
-export function transposeRiff(r, n, strings) {
-  if (!isInt(n)) return null;
-  const mv = (list) => { const out = []; for (const st of list || []) { const o = {}; for (const k in stepOf(st, strings)) { const f = st[k] + n; if (!fretOk(f)) return null; o[k] = f; } out.push(o); } return out; };
-  const steps = mv(r && r.steps); if (!steps) return null;
+// El riff n medios tonos arriba (o abajo). Cada nota se mueve n trastes en su misma cuerda. Si alguna no cabe (quedaría debajo
+// del traste 0 o arriba del 24) las notas se pasan a las cuerdas de al lado conservando su altura: primero todo el riff junto,
+// para que la mano no brinque, y si no hay un cambio que le sirva a todo, cada acorde con el menor que le sirva. sm es la
+// altura de cada cuerda al aire. Se mueven las pisadas, el resultado y las posiciones escritas a mano; las posiciones movidas
+// ({df, ds}) siguen solas al riff, y el tono de la segunda voz sube igual.
+// Regresa {steps, notes, alts, harm, moved} (harm null si no hay segunda voz; moved si algo cambió de cuerda), o null si una
+// nota no existe en el instrumento: entonces no se mueve nada.
+export function transposeRiff(r, n, sm) {
+  if (!isInt(n) || !Array.isArray(sm) || !sm.length || !sm.every(isInt)) return null;
+  const N = sm.length, dss = [0];
+  for (let d = 1; d < N; d++) dss.push(n < 0 ? -d : d);
+  for (let d = 1; d < N; d++) dss.push(n < 0 ? d : -d);
+  const at = (fig, ds) => { const o = {}; for (const k in fig) { const s = +k + ds; if (s < 0 || s >= N) return null; const f = sm[+k] + fig[k] + n - sm[s]; if (!fretOk(f)) return null; o[s] = f; } return o; };
+  const plan = (figs) => {
+    for (const ds of dss) { const out = figs.map((g) => at(g, ds)); if (out.every(Boolean)) return { out, moved: ds !== 0 }; }
+    const out = [];
+    for (const g of figs) { let o = null; for (const ds of dss) { o = at(g, ds); if (o) break; } if (!o) return null; out.push(o); }
+    return { out, moved: true };
+  };
+  const steps = ((r && r.steps) || []).map((st) => stepOf(st, N)), cols = new Map();
+  for (const q of (r && r.notes) || []) { if (!isInt(q.s) || q.s < 0 || q.s >= N || !fretOk(q.f)) return null; if (!cols.has(q.p)) cols.set(q.p, {}); cols.get(q.p)[q.s] = q.f; }
+  const ps = [...cols.keys()].sort((x, y) => x - y), main = plan([...steps, ...ps.map((p) => cols.get(p))]);
+  if (!main) return null;
+  let moved = main.moved;
   const notes = [];
-  for (const q of (r && r.notes) || []) { const f = q.f + n; if (!fretOk(f)) return null; notes.push({ p: q.p, s: q.s, f }); }
+  ps.forEach((p, i) => { const g = main.out[steps.length + i]; Object.keys(g).map(Number).sort((x, y) => x - y).forEach((s) => notes.push({ p, s, f: g[s] })); });
   const alts = [];
-  for (const a of (r && r.alts) || []) { if (a && Array.isArray(a.steps)) { const st = mv(a.steps); if (!st) return null; alts.push({ steps: st }); } else alts.push({ df: a.df, ds: a.ds }); }
+  for (const a of (r && r.alts) || []) {
+    if (!(a && Array.isArray(a.steps))) { alts.push({ df: a.df, ds: a.ds }); continue; }
+    const pl = plan(a.steps.map((st) => stepOf(st, N))); if (!pl) return null;
+    alts.push({ steps: pl.out }); moved = moved || pl.moved;
+  }
   const h = r && r.harm, i = h ? ROOTS.indexOf(h.root) : -1;
-  return { steps, notes, alts, harm: h ? { ...h, root: i < 0 ? h.root : ROOTS[(((i + n) % 12) + 12) % 12] } : null };
+  return { steps: main.out.slice(0, steps.length), notes, alts, harm: h ? { ...h, root: i < 0 ? h.root : ROOTS[(((i + n) % 12) + 12) % 12] } : null, moved };
 }
