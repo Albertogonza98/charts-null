@@ -103,7 +103,7 @@ export function playRiff({ kind, tuning, tempo, bars, src, onStep, onEnd }) {
     stalled(clock, 4);
     if (q.click && p % 4 === 0 && acOn()) clickAt(ac.currentTime + 0.03, p % 16 === 0, 0.45); // 0.03: lo mismo que tarda en sonar la guitarra
     if (hits.length) playDrum(hits);
-    if (notes.length) play(kind, notes, notes.length > 1 ? 0.012 : 0);
+    if (notes.length) play(kind, notes, notes.length > 1 ? 0.012 : 0, kind === 'bajo');
     if (onStep) onStep(p);
     step++;
     if (step >= total && !q.loop) { me.timer = setTimeout(() => { if (now === me) stopRiff(); }, ms * 4); return; }
@@ -255,7 +255,7 @@ ${drum ? `<p class="help foot">Paso 1: elige el tipo de golpe y toca la casilla 
   let HC = {}, hmiss = 0, AC = [], altOn = -1, link = null, tt = [], takeNodes = [], takeTimer = 0, playing = false, closed = false; // AC: las notas de cada posición
   const sm = () => (drum ? R.tuning.map(() => 0) : stringMidis(kind, R.tuning));
   // Suena una nota (o un golpe) de la cuerda (o pieza) s.
-  const hit = (s, v) => (drum ? playDrum([[R.tuning[s], +v]]) : play(kind, [sm()[s] + v]));
+  const hit = (s, v) => (drum ? playDrum([[R.tuning[s], +v]]) : play(kind, [sm()[s] + v], 0, kind === 'bajo'));
   // Tono de la segunda voz: sale de las notas del riff (el resultado, o las pisadas si aún no hay resultado) mientras nadie
   // lo elija a mano. Al abrir un riff guardado sigue siendo automático solo si lo guardado coincide con lo que dan sus notas.
   const guess = () => {
@@ -279,7 +279,7 @@ ${drum ? `<p class="help foot">Paso 1: elige el tipo de golpe y toca la casilla 
     const m = sm(), ks = Object.keys(step).map(Number).filter((s) => s < m.length).sort((x, y) => x - y);
     if (drum) { if (ks.length) playDrum(ks.map((s) => [R.tuning[s], +step[s]])); return; }
     const notes = ks.map((s) => m[s] + +step[s]);
-    if (notes.length) play(kind, notes, notes.length > 1 ? 0.012 : 0);
+    if (notes.length) play(kind, notes, notes.length > 1 ? 0.012 : 0, kind === 'bajo');
   }
 
   // ---------- guardar y deshacer ----------

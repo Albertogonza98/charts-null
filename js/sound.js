@@ -20,41 +20,70 @@ export const audioCtx = () => audio();
 const hz = (m) => 440 * 2 ** ((m - 69) / 12);
 function norm(d) { let p = 0; for (let i = 0; i < d.length; i++) p = Math.max(p, Math.abs(d[i])); if (p) for (let i = 0; i < d.length; i++) d[i] *= 0.8 / p; }
 // Cuerda pulsada (Karplus-Strong).
-function pluck(c, m, dur, bright, damp) {
-  const sr = c.sampleRate, n = Math.floor(sr * dur), b = c.createBuffer(1, n, sr), d = b.getChannelData(0);
+function pluck(sr, m, dur, bright, damp) {
+  const n = Math.floor(sr * dur), d = new Float32Array(n);
   const N = Math.max(2, Math.round(sr / hz(m) - 0.5)), buf = new Float32Array(N);
   let p = 0; for (let i = 0; i < N; i++) { p += bright * (Math.random() * 2 - 1 - p); buf[i] = p; }
   for (let i = 0, k = 0; i < n; i++) { const j = k + 1 === N ? 0 : k + 1, v = buf[k]; d[i] = v; buf[k] = damp * 0.5 * (v + buf[j]); k = j; }
   for (let i = 0; i < 64 && i < n; i++) d[i] *= i / 64;
-  norm(d); return b;
+  norm(d); return d;
 }
 // Piano sencillo: armónicos que se apagan más rápido entre más agudos.
-function piano(c, m, dur) {
-  const sr = c.sampleRate, n = Math.floor(sr * dur), b = c.createBuffer(1, n, sr), d = b.getChannelData(0), f = hz(m);
+function piano(sr, m, dur) {
+  const n = Math.floor(sr * dur), d = new Float32Array(n), f = hz(m);
   const H = Math.max(3, Math.min(10, Math.floor(5000 / f))), k = (f / 262) ** 0.35;
   for (let h = 1; h <= H; h++) {
     const fh = f * h * Math.sqrt(1 + 0.0003 * h * h), a = 1 / h ** 1.4, dec = (0.9 + 0.55 * h) * k, w = 2 * Math.PI * fh / sr;
     for (let i = 0; i < n; i++) d[i] += a * Math.exp(-dec * i / sr) * Math.sin(w * i);
   }
   const at = Math.floor(sr * 0.004); for (let i = 0; i < at && i < n; i++) d[i] *= i / at;
-  norm(d); return b;
+  norm(d); return d;
+}
+// Bajo eléctrico: una cuerda pulsada con el dedo y oída por la pastilla. Cada armónico se apaga más rápido entre más agudo,
+// así que el brillo solo está en el ataque y lo que queda sonando es la nota redonda. Con la cuerda pulsada de la guitarra
+// (Karplus-Strong) las notas graves casi no se apagaban y conservaban todos sus agudos: sonaba a piano grave.
+// 0.2 y 0.14: a qué parte de la cuerda, desde el puente, se pulsa y está la pastilla (quitan los armónicos que ahí no vibran).
+// h ** 0.6 y 5e-6: cuánto traen y cuánto duran los armónicos de 250 a 600 Hz, que es lo único de las cuerdas graves que
+// alcanza a dar una bocina chica; con menos, el Mi y el La casi no se oían ahí (tests/sound.test.mjs lo mide).
+function bass(sr, m, dur) {
+  const n = Math.floor(sr * dur), d = new Float32Array(n), f = hz(m);
+  for (let h = 1; h * f < 4000; h++) {
+    const F = h * f, a = Math.sin(Math.PI * h * 0.2) * Math.sin(Math.PI * h * 0.14) / h ** 0.6; if (Math.abs(a) < 1e-4) continue;
+    const dec = 1.5 + 5e-6 * F * F, len = Math.min(n, Math.ceil(sr * 7 / dec)), k = Math.exp(-dec / sr), w = 2 * Math.PI * F / sr, cw = Math.cos(w), sw = Math.sin(w);
+    let e = a, y = 0, x = 1; // y, x: seno y coseno de la fase, girados en cada muestra
+    for (let i = 0; i < len; i++) { d[i] += e * y; e *= k; const y2 = y * cw + x * sw; x = x * cw - y * sw; y = y2; }
+  }
+  const at = Math.floor(sr * 0.003); for (let i = 0; i < at && i < n; i++) d[i] *= i / at;
+  norm(d); return d;
+}
+// Las muestras de una nota, sin tocar el audio del navegador (es lo que se prueba en Node).
+export function noteData(kind, m, sr) {
+  return kind === 'piano' ? piano(sr, m, 2.6) : kind === 'bajo' ? bass(sr, m, 2.8) : pluck(sr, m, 2.6, 0.75, 0.996);
 }
 function buffer(kind, m) {
   const id = kind + m; if (cache.has(id)) return cache.get(id);
   const c = audio(); if (!c) return null;
-  const b = kind === 'piano' ? piano(c, m, 2.6) : kind === 'bajo' ? pluck(c, m, 2.8, 0.35, 0.998) : pluck(c, m, 2.6, 0.75, 0.996);
+  const d = noteData(kind, m, c.sampleRate), b = c.createBuffer(1, d.length, c.sampleRate);
+  b.getChannelData(0).set(d);
   cache.set(id, b); return b;
 }
 
-// Toca notas MIDI; strum es la separación en segundos entre una y otra.
-export function play(kind, midis, strum = 0) {
+// Toca notas MIDI; strum es la separación en segundos entre una y otra. Con cut las notas forman una línea: las que entran
+// apagan a las anteriores de esa línea (un riff de bajo: sin eso cada nota seguía sonando encima de las siguientes).
+let line = [];
+export function play(kind, midis, strum = 0, cut = false) {
   const c = audio(); if (!c || !midis.length) return false;
   const t0 = c.currentTime + 0.03, vol = 1 / Math.sqrt(Math.max(1, midis.length)) * (kind === 'bajo' ? 1 : 0.9);
+  if (cut) {
+    for (const v of line) { v.g.gain.cancelScheduledValues(t0); v.g.gain.setTargetAtTime(0, t0, 0.012); try { v.s.stop(t0 + 0.12); } catch (e) {} }
+    line = [];
+  }
   midis.forEach((m, i) => {
     const b = buffer(kind, m); if (!b) return;
     const s = c.createBufferSource(), g = c.createGain(), t = t0 + i * strum;
     s.buffer = b; g.gain.setValueAtTime(vol, t); g.gain.setTargetAtTime(0, t + b.duration - 0.4, 0.12);
     s.connect(g); g.connect(out); s.start(t); s.stop(t + b.duration);
+    if (cut) line.push({ s, g });
   });
   return true;
 }
