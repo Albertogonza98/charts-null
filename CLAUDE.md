@@ -21,6 +21,7 @@ There is no build and no linter. The files in the repo are what gets served. Tes
 - Run locally: `python3 -m http.server 8765 --bind 127.0.0.1`, then open `http://127.0.0.1:8765/?prueba`.
   - `?prueba` forces the local store (localStorage, no account). Without it the app talks to the production Firebase project in `js/firebase-config.js`, and Google sign-in only works from domains authorized in the Firebase console.
   - The service worker is only registered on `https:`, so local http runs never hit the cache logic in `sw.js`.
+- Backup and test on a copy: `herramientas/respaldo.html` (open it on the same local server, at `http://localhost:8765/herramientas/respaldo.html`; Google sign-in works on `localhost`, not on `127.0.0.1`). It only reads from Firestore: it downloads every band of the signed-in user with its songs, sections, parts and riffs as one JSON file (`{app, kind, v, date, uid, bandNames, docs: {path: data}}`, the same path keys as `localStore`), and "Cargar en el modo de prueba" writes that copy into the local store (adding the user `local` as admin of each band) and opens `/?prueba`. Tested by `npm run test:respaldo`.
 - Syntax check: `for f in js/*.js; do node --input-type=module --check < "$f"; done; node --check sw.js`
 - Exercise pure logic in Node (no DOM needed): `js/theory.js`, `js/instruments.js`, `js/harmony.js`, `js/riff.js`, `js/riffexport.js`, and `toText`/`parseText` in `js/export.js` import cleanly, e.g.
   `node --input-type=module -e "const T=await import('$PWD/js/theory.js'); console.log(T.roman(T.chord('Am7'),'C'))"`

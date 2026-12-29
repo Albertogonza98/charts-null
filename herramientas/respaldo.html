@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Respaldo · Charts Null</title>
+<style>
+  body{font:16px/1.5 -apple-system,system-ui,sans-serif;max-width:640px;margin:0 auto;padding:24px;background:#f3f1ec;color:#141414}
+  h1{font-size:26px;margin:0 0 4px} h1 b{color:#cc2418}
+  section{background:#fff;border-radius:10px;padding:16px 18px;margin:16px 0}
+  h2{font-size:17px;margin:0 0 6px} p{margin:6px 0}
+  button{font:600 15px system-ui;padding:10px 16px;border-radius:8px;border:1px solid #141414;background:#fff;cursor:pointer}
+  button.pri{background:#cc2418;color:#fff;border-color:#cc2418} button:disabled{opacity:.4;cursor:default}
+  #estado{font-weight:600} #estado.mal{color:#cc2418} #resumen{color:#5d5b57}
+</style>
+</head>
+<body>
+<h1>Charts <b>Null</b> · Respaldo</h1>
+<p>Esta página solo lee de Firebase: no cambia ni borra nada de la banda.</p>
+<section>
+  <h2>1. Bajar un respaldo</h2>
+  <p>Guarda en un archivo todas las canciones de tus bandas, con sus secciones, las partes de cada instrumento y los riffs.</p>
+  <button class="pri" id="bajar">Bajar respaldo</button>
+</section>
+<section>
+  <h2>2. Probar sobre una copia</h2>
+  <p>Carga el respaldo en el modo de prueba de este navegador. Ahí puedes probar cambios con las canciones reales sin tocar Firebase.</p>
+  <p><label>¿Ya tienes un respaldo? Ábrelo: <input type="file" id="archivo" accept=".json,application/json"></label></p>
+  <p id="resumen"></p>
+  <button id="cargar" disabled>Cargar en el modo de prueba</button>
+</section>
+<p id="estado"></p>
+<script type="module" src="respaldo.js"></script>
+</body>
+</html>

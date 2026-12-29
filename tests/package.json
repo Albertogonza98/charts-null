@@ -3,12 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "npm run test:paths && npm run test:harmony && npm run test:riff && npm run test:export && npm run test:sound && npm run test:rules",
+    "test": "npm run test:paths && npm run test:harmony && npm run test:riff && npm run test:export && npm run test:sound && npm run test:respaldo && npm run test:rules",
     "test:paths": "node paths.test.mjs",
     "test:harmony": "node harmony.test.mjs",
     "test:riff": "node riff.test.mjs",
     "test:export": "node riffexport.test.mjs",
     "test:sound": "node sound.test.mjs",
+    "test:respaldo": "node respaldo.test.mjs",
     "test:rules": "npx -y firebase-tools@16.0.1 emulators:exec --only firestore --project demo-charts-null \"node rules.test.mjs\""
   },
   "devDependencies": {
